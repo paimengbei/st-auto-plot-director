@@ -56,15 +56,21 @@ export function loadSettings() {
         merged.activePlotTemplateId = legacyMap[stored.activePresetId] || stored.activePresetId;
     }
 
-    // Migration from v0.1/v0.2 -> v0.3.0: upgrade old default 500 maxTokens -> 6000
+    // Smooth schema migrations (v0.1 -> v0.3 -> v0.4)
     const prevSchema = Number(stored?.settingsSchemaVersion || 0);
-    if (prevSchema < SETTINGS_SCHEMA_VERSION) {
-        if (Number(merged.apiMaxTokens) <= 500) {
-            merged.apiMaxTokens = 6000;
-        }
+    if (prevSchema < 3) {
+        if (Number(merged.apiMaxTokens) <= 500) merged.apiMaxTokens = 6000;
         if (merged.errorKeywords && !/blockReason/i.test(merged.errorKeywords)) {
             merged.errorKeywords = 'blockReason|PROHIBITED_CONTENT|Generative AI Prohibited|' + merged.errorKeywords;
         }
+    }
+    if (prevSchema < SETTINGS_SCHEMA_VERSION) {
+        // v0.4.0 defaults: enable World Info/Summary capture, MVU state reading, User Persona, and Tail Anchor
+        if (stored?.includeWorldInfoAndPrompts === undefined) merged.includeWorldInfoAndPrompts = true;
+        if (stored?.includeMvuState === undefined) merged.includeMvuState = true;
+        if (stored?.includeUserPersona === undefined) merged.includeUserPersona = true;
+        if (stored?.tailAnchorOverride === undefined) merged.tailAnchorOverride = true;
+        if (stored?.enablePlayerRoleShield === undefined) merged.enablePlayerRoleShield = true;
         merged.settingsSchemaVersion = SETTINGS_SCHEMA_VERSION;
     }
 

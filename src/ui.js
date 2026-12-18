@@ -18,7 +18,8 @@ import {
     savePillPosition,
 } from './storage.js';
 import { readLiveSillyTavernMainPreset } from './presetParser.js';
-import { fetchAvailableModels, testSubApiConnection, buildDirectorPayload } from './api.js';
+import { fetchAvailableModels, testSubApiConnection, buildDirectorPayload, generateFloorPlan } from './api.js';
+import { collectRichChatContext } from './contextExtractor.js';
 import { alertManager } from './alertManager.js';
 
 function esc(str) {
@@ -310,6 +311,7 @@ export class DirectorUI {
                                 <div id="apd-progress-fill" class="apd-progress-fill" style="width:0%"></div>
                             </div>
                             <div id="apd-active-combo" class="apd-combo-bar"></div>
+                            <div id="apd-context-radar" class="apd-radar-bar">📡 正在扫描世界书 / 角色卡 / MVU 情报...</div>
                             <div id="apd-error-box" class="apd-error-box apd-hidden"></div>
                         </div>
 
@@ -334,15 +336,25 @@ export class DirectorUI {
                             </div>
                         </div>
 
+                        <details class="apd-details" open>
+                            <summary>🎬 分楼剧本（防跑偏利器 · 可一键拆解并手改）</summary>
+                            <div class="apd-btn-row" style="margin:4px 0 6px;">
+                                <button type="button" class="apd-btn apd-btn-primary" id="apd-btn-gen-plan">✨ AI 拆解分楼剧本</button>
+                                <button type="button" class="apd-btn" id="apd-btn-clear-plan">清空剧本</button>
+                            </div>
+                            <textarea id="apd-floor-plan" rows="4" placeholder="点上方【✨ AI 拆解分楼剧本】自动把你的大纲拆成第1~N楼必做节点（也可手动每行写一楼，例如：&#10;1. 玩家主动靠近，借着递东西碰触对方指尖开启暧昧氛围&#10;2. ...）"></textarea>
+                        </details>
+
                         <div class="apd-btn-row">
                             <button type="button" class="apd-btn apd-btn-primary apd-flex-1" id="apd-btn-start">▶ 开始推进</button>
+                            <button type="button" class="apd-btn" id="apd-btn-step" title="只跑1楼检查剧情是否听话，满意再继续">🧪 试跑1楼</button>
                             <button type="button" class="apd-btn apd-btn-warn" id="apd-btn-pause">⏸ 暂停</button>
                             <button type="button" class="apd-btn" id="apd-btn-reset">↺ 重置</button>
                         </div>
 
                         <details class="apd-details" open>
-                            <summary>🗒️ 导演进度笔记 <span class="apd-hint">（防短上下文失忆，可手动微调）</span></summary>
-                            <textarea id="apd-director-note" rows="2" placeholder="开始运行后会自动记录已完成节点与下一步目标，哪怕只读2楼也不会跑偏..."></textarea>
+                            <summary>📝 插件剧情记忆摘要 <span class="apd-hint">（每楼自动滚动更新，记录已落实节点与关系进展）</span></summary>
+                            <textarea id="apd-director-note" rows="2" placeholder="运行后会自动汇总本轮已发生剧情与剩余未完成要求；若酒馆本身有记忆摘要插件，也会在上方情报雷达中一并读取。"></textarea>
                         </details>
 
                         <details class="apd-details">
@@ -426,6 +438,7 @@ export class DirectorUI {
 
                         <hr class="apd-hr" />
                         <div class="apd-check-row">
+                            <label><input type="checkbox" id="apd-role-shield" /> 启用「玩家身份防抢戏护盾」（强烈推荐：只借用主预设文风与破限，防止主预设把副 API 带偏成旁白/GM）</label>
                             <label><input type="checkbox" id="apd-use-style-params" /> 若基础预设含温度/Top_P等采样参数，优先套用到副 API</label>
                         </div>
                         <div class="apd-field">
@@ -498,9 +511,22 @@ export class DirectorUI {
                                 <input type="text" id="apd-cleanup-regex" placeholder="例如：\\【.*?\\】" />
                             </div>
                         </div>
+                        <div class="apd-row-2">
+                            <div class="apd-field">
+                                <label>角色卡读取上限(字)</label>
+                                <input type="number" id="apd-char-max" min="500" max="12000" step="500" value="3000" />
+                            </div>
+                            <div class="apd-field">
+                                <label>世界书/摘要读取上限(字)</label>
+                                <input type="number" id="apd-lore-max" min="800" max="20000" step="500" value="4500" />
+                            </div>
+                        </div>
                         <div class="apd-check-row">
-                            <label><input type="checkbox" id="apd-include-char" /> 附带角色卡简介摘要</label>
-                            <label><input type="checkbox" id="apd-include-persona" /> 附带玩家人设</label>
+                            <label><input type="checkbox" id="apd-include-char" /> 读取完整角色卡设定（描述 + 性格 + 背景）</label>
+                            <label><input type="checkbox" id="apd-include-persona" /> 读取玩家人设</label>
+                            <label><input type="checkbox" id="apd-include-worldinfo" /> 读取世界书 + 酒馆摘要/作者注释（对齐提示词查看器）</label>
+                            <label><input type="checkbox" id="apd-include-mvu" /> 读取当前 MVU 实时状态变量（好感度/地点/状态防瞎编）</label>
+                            <label><input type="checkbox" id="apd-tail-anchor" /> 启用「尾部强锚定」（把大纲与本楼必做剧本放最底部，防模型忽视要求）</label>
                             <label><input type="checkbox" id="apd-strip-think" /> 自动剥离 &lt;think&gt; 思考内容</label>
                         </div>
                     </div>
@@ -671,6 +697,7 @@ export class DirectorUI {
         this._renderStylePresetSection();
         this._renderPlotTemplateList();
         this._renderActiveComboBar();
+        this._refreshContextRadar();
     }
 
     _bindPanelEvents() {
@@ -712,27 +739,60 @@ export class DirectorUI {
         $('#apd-btn-pause').addEventListener('click', () => this.engine.pause());
         $('#apd-btn-reset').addEventListener('click', () => this.engine.resetTask());
 
-        $('#apd-btn-preview-prompt').addEventListener('click', () => {
-            const payload = buildDirectorPayload(this.settings, this.engine.task);
+        $('#apd-floor-plan').addEventListener('input', (e) => {
+            this.engine.updateTaskFields({ floorPlanText: e.target.value });
+        });
+        $('#apd-btn-clear-plan').addEventListener('click', () => {
+            this.engine.updateTaskFields({ floorPlanText: '' });
+            $('#apd-floor-plan').value = '';
+        });
+        $('#apd-btn-gen-plan').addEventListener('click', async () => {
+            const btn = $('#apd-btn-gen-plan');
+            const origText = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = '⏳ 正在拆解剧本...';
+            try {
+                const plan = await generateFloorPlan(this.settings, this.engine.task);
+                this.engine.updateTaskFields({ floorPlanText: plan });
+                $('#apd-floor-plan').value = plan;
+                this.engine.log('✨ 已自动拆解分楼剧本，可先检查修改后再开跑！');
+            } catch (err) {
+                alert(`生成分楼剧本失败：${err?.message || err}`);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = origText;
+            }
+        });
+        $('#apd-btn-step').addEventListener('click', () => {
+            this.hideBanner();
+            this.engine.startOrResume({ singleStep: true });
+        });
+
+        $('#apd-btn-preview-prompt').addEventListener('click', async () => {
+            $('#apd-prompt-preview-box').textContent = '正在实时汇总角色卡 / 世界书 / MVU / 提示词分层...';
+            const payload = await buildDirectorPayload(this.settings, this.engine.task);
+            const st = payload.ctxData.stats;
             const lines = [];
-            lines.push(`=== 【第一层：基础/文风预设（最优先读取）】来源：${payload.part1.label} ===`);
+            lines.push(`=== 【第一层：基础/文风预设（最顶部）】来源：${payload.part1.label} ===`);
             if (payload.part1.messages.length === 0) {
                 lines.push('（无条目）');
             } else {
                 payload.part1.messages.forEach((m, i) => {
-                    const snippet = m.content.length > 160 ? m.content.slice(0, 160) + '...' : m.content;
+                    const snippet = m.content.length > 120 ? m.content.slice(0, 120) + '...' : m.content;
                     lines.push(`${i + 1}. [${m.role}] (${m._source || '基础预设'}) (${m.content.length}字)\n   ${snippet}`);
                 });
             }
             lines.push('');
-            lines.push(`=== 【第二层：剧情推进提示词模板】模板：${payload.template.name} ===`);
+            lines.push(`=== 【第二层：防抢戏护盾 + 剧情推进模板】模板：${payload.template.name} ===`);
             const tplMsg = payload.messages[payload.messages.length - 2];
             lines.push(`[${tplMsg.role}] (${tplMsg.content.length}字)\n${tplMsg.content.slice(0, 320)}${tplMsg.content.length > 320 ? '...' : ''}`);
             lines.push('');
-            lines.push('=== 【第三层：本次剧情大纲、进度与最近对话】 ===');
-            const userMsg = payload.messages[payload.messages.length - 1];
-            lines.push(`[${userMsg.role}] (${userMsg.content.length}字)\n${userMsg.content.slice(0, 420)}${userMsg.content.length > 420 ? '...' : ''}`);
+            lines.push(`=== 【第三层：酒馆上下文情报】角色卡:${st.charChars}字 | 人设:${st.personaChars}字 | 世界书/摘要:${st.loreChars}字(${st.loreSources.join('、') || '无'}) | MVU:${st.mvuChars}字 | 最近${st.historyFloors}楼:${st.historyChars}字 ===`);
+            lines.push('');
+            lines.push(`=== 【第四层：尾部强锚定强制指令（LLM 最后读到的内容，最高注意力）】===`);
+            lines.push(payload.tailDirectiveText);
             $('#apd-prompt-preview-box').textContent = lines.join('\n');
+            this._refreshContextRadar();
         });
 
         const bindSetting = (selector, key, parser = (v) => v, onAfter = null) => {
@@ -745,6 +805,7 @@ export class DirectorUI {
                 saveSettings(this.settings);
                 onAfter?.(this.settings[key]);
                 this._renderActiveComboBar();
+        this._refreshContextRadar();
             });
         };
 
@@ -752,6 +813,7 @@ export class DirectorUI {
         // TAB 2: Part 1 Base / Style Preset Events
         // ============================================================
         bindSetting('#apd-style-mode', 'stylePresetMode', String, () => this._renderStylePresetSection());
+        bindSetting('#apd-role-shield', 'enablePlayerRoleShield', Boolean);
         bindSetting('#apd-use-style-params', 'useStylePresetParams', Boolean);
         bindSetting('#apd-style-extra-top', 'styleExtraTopPrompt', String);
 
@@ -762,6 +824,7 @@ export class DirectorUI {
             saveSettings(this.settings);
             this._renderImportedStyleEditor();
             this._renderActiveComboBar();
+        this._refreshContextRadar();
         });
 
         $('#apd-style-import-btn').addEventListener('click', () => {
@@ -778,6 +841,7 @@ export class DirectorUI {
                 this._syncSettingsInputs();
                 this._renderStylePresetSection();
                 this._renderActiveComboBar();
+        this._refreshContextRadar();
                 this.engine.log(`已导入第一层基础预设：「${imported.name}」（共 ${imported.entries.length} 条）。`);
                 alert(`导入成功：「${imported.name}」，共解析 ${imported.entries.length} 条有效提示词！`);
             } catch (err) {
@@ -792,6 +856,7 @@ export class DirectorUI {
             this._syncSettingsInputs();
             this._renderStylePresetSection();
             this._renderActiveComboBar();
+        this._refreshContextRadar();
         });
 
         $('#apd-style-delete').addEventListener('click', () => {
@@ -801,6 +866,7 @@ export class DirectorUI {
             deleteImportedStylePreset(this.settings, active.id);
             this._renderStylePresetSection();
             this._renderActiveComboBar();
+        this._refreshContextRadar();
         });
 
         $('#apd-style-export-btn').addEventListener('click', () => {
@@ -841,6 +907,7 @@ export class DirectorUI {
             saveSettings(this.settings);
             this._renderStylePresetSection();
             this._renderActiveComboBar();
+        this._refreshContextRadar();
             this.engine.log(`已保存基础预设「${active.name}」的条目修改。`);
             alert(`已保存基础预设：「${active.name}」`);
         });
@@ -853,6 +920,7 @@ export class DirectorUI {
             saveSettings(this.settings);
             this._fillPlotTemplateEditor();
             this._renderActiveComboBar();
+        this._refreshContextRadar();
         });
 
         $('#apd-plot-save').addEventListener('click', () => {
@@ -871,6 +939,7 @@ export class DirectorUI {
             });
             this._renderPlotTemplateList();
             this._renderActiveComboBar();
+        this._refreshContextRadar();
             this.engine.log(`已保存剧情推进模板：「${saved.name}」`);
             alert(`已保存推进模板：「${saved.name}」`);
         });
@@ -885,6 +954,7 @@ export class DirectorUI {
             deleteCustomPlotTemplate(this.settings, active.id);
             this._renderPlotTemplateList();
             this._renderActiveComboBar();
+        this._refreshContextRadar();
         });
 
         $('#apd-plot-export').addEventListener('click', () => {
@@ -912,6 +982,7 @@ export class DirectorUI {
                 const count = importPlotTemplatesPayload(this.settings, text);
                 this._renderPlotTemplateList();
                 this._renderActiveComboBar();
+        this._refreshContextRadar();
                 alert(`成功导入 ${count} 套剧情推进模板！`);
             } catch (err) {
                 alert(`导入失败：${err?.message || err}`);
@@ -923,6 +994,11 @@ export class DirectorUI {
         bindSetting('#apd-cleanup-regex', 'customCleanupRegex', String);
         bindSetting('#apd-include-char', 'includeCharCard', Boolean);
         bindSetting('#apd-include-persona', 'includeUserPersona', Boolean);
+        bindSetting('#apd-char-max', 'charCardMaxChars', v => Math.max(500, parseInt(v, 10) || 3000));
+        bindSetting('#apd-lore-max', 'worldInfoMaxChars', v => Math.max(800, parseInt(v, 10) || 4500));
+        bindSetting('#apd-include-worldinfo', 'includeWorldInfoAndPrompts', Boolean, () => this._refreshContextRadar());
+        bindSetting('#apd-include-mvu', 'includeMvuState', Boolean, () => this._refreshContextRadar());
+        bindSetting('#apd-tail-anchor', 'tailAnchorOverride', Boolean);
         bindSetting('#apd-strip-think', 'stripThinkTags', Boolean);
 
         // ============================================================
@@ -962,6 +1038,7 @@ export class DirectorUI {
             $('#apd-api-model').value = e.target.value;
             saveSettings(this.settings);
             this._renderActiveComboBar();
+        this._refreshContextRadar();
         });
 
         $('#apd-test-api').addEventListener('click', async () => {
@@ -1023,6 +1100,7 @@ export class DirectorUI {
         const s = this.settings;
 
         $('#apd-style-mode').value = s.stylePresetMode || 'st_main';
+        $('#apd-role-shield').checked = s.enablePlayerRoleShield !== false;
         $('#apd-use-style-params').checked = !!s.useStylePresetParams;
         $('#apd-style-extra-top').value = s.styleExtraTopPrompt || '';
 
@@ -1031,6 +1109,11 @@ export class DirectorUI {
         $('#apd-cleanup-regex').value = s.customCleanupRegex || '';
         $('#apd-include-char').checked = !!s.includeCharCard;
         $('#apd-include-persona').checked = !!s.includeUserPersona;
+        $('#apd-char-max').value = s.charCardMaxChars || 3000;
+        $('#apd-lore-max').value = s.worldInfoMaxChars || 4500;
+        $('#apd-include-worldinfo').checked = s.includeWorldInfoAndPrompts !== false;
+        $('#apd-include-mvu').checked = s.includeMvuState !== false;
+        $('#apd-tail-anchor').checked = s.tailAnchorOverride !== false;
         $('#apd-strip-think').checked = !!s.stripThinkTags;
 
         $('#apd-api-mode').value = s.apiMode;
@@ -1073,6 +1156,21 @@ export class DirectorUI {
     _toggleApiModeBox() {
         const box = this.modalEl?.querySelector('#apd-custom-api-box');
         if (box) box.style.display = this.settings.apiMode === 'custom' ? 'block' : 'none';
+    }
+
+    async _refreshContextRadar() {
+        const radar = this.modalEl?.querySelector('#apd-context-radar');
+        if (!radar) return;
+        try {
+            const ctxData = await collectRichChatContext(this.settings, this.engine.task.outline || '');
+            const st = ctxData.stats;
+            const loreTip = st.loreChars > 0
+                ? `${st.loreChars}字(${st.promptViewerCaptured ? '含提示词查看器' : '扩展/扫描'})`
+                : '0字(跑1楼正文后自动捕获提示词查看器)';
+            radar.textContent = `📡 情报雷达：角色卡 ${st.charChars}字 ｜ 人设 ${st.personaChars}字 ｜ 世界书/摘要 ${loreTip} ｜ MVU ${st.mvuChars}字 ｜ 最近 ${st.historyFloors}楼`;
+        } catch {
+            radar.textContent = '📡 情报雷达：等待进入角色聊天界面';
+        }
     }
 
     _renderActiveComboBar() {
@@ -1283,9 +1381,12 @@ export class DirectorUI {
         syncIfUnfocused('#apd-extra-req', task.extraRequirement);
         syncIfUnfocused('#apd-target-floors', task.targetFloors);
         syncIfUnfocused('#apd-director-note', task.directorNote);
+        syncIfUnfocused('#apd-floor-plan', task.floorPlanText);
 
         const startBtn = $('#apd-btn-start');
         startBtn.disabled = isLoopActive;
+        const stepBtn = $('#apd-btn-step');
+        if (stepBtn) stepBtn.disabled = isLoopActive;
         startBtn.textContent = isLoopActive
             ? '⏳ 运行中...'
             : (task.status === 'PAUSED' || task.status === 'ERROR_PAUSED') && task.completedFloors > 0
@@ -1329,6 +1430,7 @@ export class DirectorUI {
         this.modalEl.classList.remove('apd-hidden');
         if (tabName) this.switchTab(tabName);
         this._renderActiveComboBar();
+        this._refreshContextRadar();
         if (this.latestState) this.renderState(this.latestState);
     }
 

@@ -1,4 +1,4 @@
-/* 自动剧情导演 (Auto Plot Director) v0.3.0 - Scoped & Mobile-First Styles */
+/* 自动剧情导演 (Auto Plot Director) v0.4.0 - Scoped & Mobile-First Styles */
 
 .apd-hidden {
     display: none !important;
@@ -612,4 +612,16 @@
     word-break: break-word;
     max-height: 110px;
     overflow-y: auto;
+}
+
+.apd-radar-bar {
+    margin-top: 6px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    background: rgba(53, 208, 127, 0.08);
+    border: 1px solid rgba(53, 208, 127, 0.25);
+    font-size: 11px;
+    color: #b7f0d2;
+    line-height: 1.4;
+    word-break: break-word;
 }

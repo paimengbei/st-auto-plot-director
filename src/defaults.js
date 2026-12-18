@@ -1,6 +1,6 @@
 export const MODULE_NAME = 'st_auto_plot_director';
-export const PLUGIN_VERSION = '0.3.0';
-export const SETTINGS_SCHEMA_VERSION = 3;
+export const PLUGIN_VERSION = '0.4.0';
+export const SETTINGS_SCHEMA_VERSION = 4;
 export const STORAGE_TASK_KEY = 'apd_active_task_v1';
 export const STORAGE_PILL_POS_KEY = 'apd_pill_pos_v1';
 
@@ -10,77 +10,77 @@ export const STORAGE_PILL_POS_KEY = 'apd_pill_pos_v1';
 export const BUILTIN_PLOT_TEMPLATES = [
     {
         id: 'tpl_compact',
-        name: '紧凑推剧情（默认推荐）',
+        name: '强服从推剧情（默认推荐）',
         builtin: true,
         systemPrompt: [
-            '【当前任务模式：玩家代笔导演】',
-            '你需要严格遵循上文基础预设的文风、人称与规则，同时根据【总体剧情大纲】、【当前楼层进度】、【导演进度笔记】和【最近对话】，替玩家写出自然、连贯、直接推动剧情的下一条回复。',
+            '【当前任务模式：玩家代笔导演（强执行模式）】',
+            '你需要吸收上文基础预设的文风质感与创作自由度，但你的唯一身份是【玩家本人】，核心职责是：100% 忠实执行用户下达的【总体剧情大纲】与【本楼强制执行剧本】。',
             '',
-            '推进要求：',
-            '1. 严格以玩家视角发言，禁止替对方角色做决定或抢写对方台词。',
-            '2. 紧扣当前进度阶段推进剧情，既不要原地踏步水字数，也不要一口气跳过所有过程直接大结局。',
-            '3. 语言自然有动作神态与情绪互动，篇幅控制在 60~180 字左右，给正文主 AI 留出发挥空间。',
-            '4. 绝不输出任何 OOC 解释、旁白说明或元评论。'
+            '硬性执行铁律：',
+            '1. 绝对服从用户的剧情方向与氛围要求（例如指定了暧昧、肢体接触、表白、冲突、特定事件等），严禁擅自改版、严禁和稀泥敷衍、严禁自己瞎编无关新支线。',
+            '2. 如果上一楼正文主 AI 跑偏或回避了用户的要求，本楼你必须用明确、主动的台词与动作把剧情强行拉回正轨。',
+            '3. 严格以玩家视角发言与行动，禁止替对方角色做决定或抢写对方台词，但必须给出具体可接戏的动作/话语钩子，引导正文主 AI 顺着演下去。',
+            '4. 贴合已提供的角色卡、世界书、MVU状态和最近对话，绝不编造与设定冲突的事实；字数控制在 80~220 字左右，绝不输出任何 OOC 解释。'
         ].join('\n'),
-        pacingIntro: '【阶段目标：铺垫引入】自然承接当前场景，切入剧情大纲的开端，埋下行动引子。',
-        pacingMid: '【阶段目标：核心推进】积极互动并推动关键事件/转折发生，让剧情有实质性进展。',
-        pacingOutro: '【阶段目标：高潮收尾】推动本段剧情走向高潮或收束，给当前事件一个自然完整的落点。',
+        pacingIntro: '【阶段目标：切入大纲】立刻承接当前场景，明确启动大纲开端事件或氛围铺垫，不兜圈子。',
+        pacingMid: '【阶段目标：核心落实】直接推进大纲里的关键事件、情感互动或指定氛围（如暧昧/冲突/转折），必须产生实质进展。',
+        pacingOutro: '【阶段目标：高潮收束】确保大纲所有核心要求都在本段收尾前明确落地，给出完整自然的落点。',
         useDirectorNote: true,
         enableEarlyDone: true,
     },
     {
-        id: 'tpl_slice_of_life',
-        name: '日常细腻互动（慢节奏）',
+        id: 'tpl_romance_focus',
+        name: '暧昧情感升温（主动拉扯）',
         builtin: true,
         systemPrompt: [
-            '【当前任务模式：日常细腻代笔】',
-            '请遵循上文基础预设的文风与规约，结合【总体剧情大纲】、【导演进度笔记】和【最近对话】，写出温柔、真实、富有生活气息的玩家回复。',
+            '【当前任务模式：暧昧与情感互动代笔】',
+            '请遵循上文基础预设的文风与自由度，以【玩家本人】视角严格执行用户的【总体剧情大纲】与【本楼强制剧本】，重点放大情感张力、眼神交流、距离拉近与暧昧氛围。',
             '',
-            '推进要求：',
-            '1. 注重表情、小动作、对话细节和情绪反馈，给角色留出充分的互动空间。',
-            '2. 温和自然地引导对话朝大纲方向靠拢，避免生硬转场。',
-            '3. 绝不替对方角色发言，不输出 OOC 说明，篇幅保持在 60~150 字。'
+            '硬性执行铁律：',
+            '1. 绝不回避、淡化或“清汤寡水化”用户的暧昧/亲密要求，必须通过具体细腻的肢体小动作、贴近、停顿、试探性台词把氛围拉满。',
+            '2. 紧贴角色卡性格与当前世界书背景，保持沉浸与自然，禁止擅自编造无关的第三方打断剧情。',
+            '3. 只写玩家自己的言行与微表情，给对方角色留出脸红、动摇、回应的互动钩子，篇幅 80~220 字，无任何 OOC 说明。'
         ].join('\n'),
-        pacingIntro: '【阶段目标：自然过渡】顺着当前氛围自然开启话题或行动，不突兀。',
-        pacingMid: '【阶段目标：升温互动】围绕大纲内容展开细节互动，加深双方交流。',
-        pacingOutro: '【阶段目标：温馨收尾】自然收束当前小事件，留下余韵或为后续做好铺垫。',
+        pacingIntro: '【阶段目标：制造氛围】拉近物理或心理距离，通过细节动作与试探开启暧昧信号。',
+        pacingMid: '【阶段目标：升温拉扯】落实关键的亲密/暧昧互动节点，直球或含蓄推拉，制造明确心跳感。',
+        pacingOutro: '【阶段目标：情感落点】让这段暧昧互动到达高潮或留下清晰的情感进展与余韵。',
         useDirectorNote: true,
         enableEarlyDone: true,
     },
     {
         id: 'tpl_strict_beats',
-        name: '严格按节点执行（强导演）',
+        name: '逐字按节点执行（零自由发挥）',
         builtin: true,
         systemPrompt: [
-            '【当前任务模式：强执行剧情导演】',
-            '请遵循上文基础预设的文风要求，将【总体剧情大纲】拆解为清晰节点，并严格对照【导演进度笔记】中已完成/未完成的情况推进。',
+            '【当前任务模式：零偏离强导演代笔】',
+            '你是高度服从指令的剧情执行者。你必须严格对照【本楼强制执行剧本】与【插件剧情记忆摘要】，逐项落实用户要求的每一个剧情点。',
             '',
-            '推进要求：',
-            '1. 绝不重复已经完成过的剧情节点。',
-            '2. 每一楼都要给出明确的行动、决策或关键问句，强力牵引正文走向下一个未完成节点。',
-            '3. 保持沉浸感，只输出玩家本人的言行，不写元说明。'
+            '硬性执行铁律：',
+            '1. 禁止自作主张发明大纲之外的新剧情、新人物或新设定。',
+            '2. 禁止重复已经完成过的节点；如果上一楼正文没配合到位，本楼必须直接把动作做实、把话挑明。',
+            '3. 只输出玩家本人的言行与行动决策，干净直接，无任何元说明。'
         ].join('\n'),
-        pacingIntro: '【阶段目标：启动首节点】迅速切入大纲第一阶段，明确行动目标。',
-        pacingMid: '【阶段目标：逐项推进】核对导演笔记，推进尚未完成的关键节点，避免跑偏。',
-        pacingOutro: '【阶段目标：收官完结】确保大纲最后目标在本楼或下一楼明确落地收尾。',
+        pacingIntro: '【阶段目标：启动首节点】迅速切入大纲第一节点，明确给出行动。',
+        pacingMid: '【阶段目标：逐项落地】核对记忆摘要，推进尚未完成的核心要求，绝不跑偏。',
+        pacingOutro: '【阶段目标：收官交付】确保大纲最后目标在本楼明确落地完结。',
         useDirectorNote: true,
         enableEarlyDone: true,
     },
     {
         id: 'tpl_minimal_action',
-        name: '极简动作台词（不抢正文戏）',
+        name: '极简直球引导（不抢正文戏）',
         builtin: true,
         systemPrompt: [
-            '【当前任务模式：极简玩家代笔】',
-            '请遵循上文基础预设的风格基调，仅用 1~3 句简短干练的对话与动作给出明确的方向指引，把绝大部分描写留给正文主 AI。',
+            '【当前任务模式：极简直球玩家代笔】',
+            '请用 2~4 句干练、直白、方向极其明确的对话与动作，把用户要求的剧情点（含指定情感/暧昧动作）直接抛给正文主 AI 去扩写发挥。',
             '',
-            '推进要求：',
-            '1. 字数精简在 25~80 字以内，干净利落。',
-            '2. 紧跟大纲与进度推进，不写冗长心理描写，不替角色演戏，无任何 OOC 内容。'
+            '硬性执行铁律：',
+            '1. 字数精简在 40~110 字，但必须精准包含本楼强制要求的核心动作或台词，不能含糊其辞。',
+            '2. 不写冗长心理描写，不替角色演戏，无任何 OOC 内容。'
         ].join('\n'),
-        pacingIntro: '【阶段目标：起手引导】简短给出开场动作或一句话切入大纲。',
-        pacingMid: '【阶段目标：轻推剧情】用简短反应或新动作把剧情往前推一步。',
-        pacingOutro: '【阶段目标：简洁收尾】用一句自然收束的话或动作结束本段剧情。',
+        pacingIntro: '【阶段目标：直球起手】简短明确切入大纲开端。',
+        pacingMid: '【阶段目标：直球推进】用明确动作或台词把指定剧情推向关键点。',
+        pacingOutro: '【阶段目标：简洁收尾】用自然明确的一句话或动作收束本段剧情。',
         useDirectorNote: true,
         enableEarlyDone: true,
     }
@@ -101,6 +101,7 @@ export function createDefaultSettings() {
         importedStylePresets: [],
         useStylePresetParams: false,
         styleExtraTopPrompt: '',
+        enablePlayerRoleShield: true, // v0.4.0: 防止酒馆主预设把副 API 带偏成“旁白/GM”
 
         // PART 2: Plot Progression Prompt Template (剧情推进提示词模板)
         activePlotTemplateId: 'tpl_compact',
@@ -112,28 +113,34 @@ export function createDefaultSettings() {
         apiKey: '',
         apiModel: 'gpt-4o-mini',
         apiTemperature: 0.75,
-        apiMaxTokens: 6000, // v0.3.0: default 6000 output tokens (safe for thinking models like Gemini 2.5 / R1)
+        apiMaxTokens: 6000,
         apiTimeoutSec: 60,
 
-        // Context & Cleanup
-        recentFloors: 4,
+        // ============================================================
+        // v0.4.0 Context & Lore Radar (上下文 / 世界书 / 摘要 / MVU 抓取)
+        // ============================================================
+        recentFloors: 6,
         includeCharCard: true,
-        includeUserPersona: false,
+        charCardMaxChars: 3000,
+        includeUserPersona: true,
+        includeWorldInfoAndPrompts: true, // 读取提示词查看器快照 + 世界书 + 酒馆扩展摘要(Summary/Author's Note)
+        worldInfoMaxChars: 4500,
+        includeMvuState: true,            // 自动读取当前 MVU 变量状态(好感度/地点/状态等)
+        mvuStateMaxChars: 1800,
+        tailAnchorOverride: true,         // v0.4.0: 三明治尾部强锚定（把本楼强制要求放到最后紧贴生成点）
         stripThinkTags: true,
         customCleanupRegex: '',
 
         // Execution & Flow
         preSendCountdownSec: 0,
-        regenerateMethod: 'regenerate', // 'regenerate' | 'swipe'
+        regenerateMethod: 'regenerate',
         keepAwake: true,
 
-        // ============================================================
-        // v0.3.0 Pre-Send Firewall (防报错/拦截/AI拒答污染楼层)
-        // ============================================================
-        strictReplyTagGate: true,        // 严格校验 <player_reply> 标签契约，未闭合绝不发进聊天
-        enableRefusalScanner: true,      // 启用内置报错与 AI 拒答特征扫描
-        pauseImmediatelyOnRefusal: true, // 命中审核拦截/AI拒答时立即暂停报警，不浪费重试
-        customBlockKeywords: '',         // 用户自定义拦截正则（可选）
+        // Pre-Send Firewall (防报错/拦截/AI拒答污染楼层)
+        strictReplyTagGate: true,
+        enableRefusalScanner: true,
+        pauseImmediatelyOnRefusal: true,
+        customBlockKeywords: '',
 
         // Retry & Health Check
         maxSubRetries: 3,
@@ -143,11 +150,11 @@ export function createDefaultSettings() {
         errorKeywords: 'blockReason|PROHIBITED_CONTENT|Generative AI Prohibited|failed to fetch|quota exceeded|rate limit|bad gateway|502|503|504',
 
         // MVU Guard
-        mvuMode: 'auto', // 'auto' | 'force' | 'off'
+        mvuMode: 'auto',
         mvuWaitTimeoutSec: 20,
         mvuCheckTagEnabled: false,
         mvuTagRegex: '<UpdateVariable>|_\\.set\\(|_\\.add\\(|_\\.assign\\(',
-        mvuFailurePolicy: 'retry', // 'retry' | 'pause' | 'skip'
+        mvuFailurePolicy: 'retry',
         floorCooldownSec: 3,
 
         // Strong Alerts (Browser + TauriTavern)
@@ -164,12 +171,14 @@ export function createEmptyTask() {
     return {
         outline: '',
         extraRequirement: '',
-        targetFloors: 6,
+        floorPlanText: '', // v0.4.0: 分楼剧本（每行一楼，如 "1. ...\n2. ..."）
+        targetFloors: 5,
         completedFloors: 0,
-        directorNote: '',
+        directorNote: '', // 插件滚动剧情记忆摘要
+        lastCheckNote: '', // 最近一楼的导演防跑偏自检记录
         status: 'IDLE', // IDLE | RUNNING | PAUSED | ERROR_PAUSED | DONE
         lastError: '',
-        lastErrorCategory: '', // POLICY_BLOCK | AI_REFUSAL | PROXY_ERROR | FORMAT_VIOLATION | TRUNCATED | MAIN_ERROR
+        lastErrorCategory: '',
         lastErrorSuggestion: '',
         lastBlockedRawText: '',
         chatIdSnapshot: '',

@@ -66,6 +66,7 @@ export class PlotDirectorEngine {
         this.pause('任务已重置');
         this.task.completedFloors = 0;
         this.task.directorNote = '';
+        this.task.lastCheckNote = '';
         this.task.status = 'IDLE';
         this.task.lastError = '';
         this.task.lastErrorCategory = '';
@@ -95,7 +96,7 @@ export class PlotDirectorEngine {
         this._emit();
     }
 
-    async startOrResume() {
+    async startOrResume({ singleStep = false } = {}) {
         if (this.isLoopActive) return;
 
         const settings = this.getSettings();
@@ -130,11 +131,13 @@ export class PlotDirectorEngine {
         this.mainRetryCount = 0;
         await alertManager.acquireWakeLock(settings.keepAwake);
 
-        this.log(`启动自动剧情推进：目标 ${this.task.targetFloors} 楼，当前从第 ${this.task.completedFloors + 1} 楼开始。`);
+        this.log(singleStep
+            ? `启动单楼试跑模式：仅执行第 ${this.task.completedFloors + 1}/${this.task.targetFloors} 楼...`
+            : `启动自动剧情推进：目标 ${this.task.targetFloors} 楼，当前从第 ${this.task.completedFloors + 1} 楼开始。`);
         this._emit();
 
         try {
-            await this._runLoop(myToken);
+            await this._runLoop(myToken, { singleStep });
         } catch (err) {
             if (myToken === this.runToken) {
                 await this._enterErrorPause({
@@ -202,7 +205,7 @@ export class PlotDirectorEngine {
         });
     }
 
-    async _runLoop(myToken) {
+    async _runLoop(myToken, { singleStep = false } = {}) {
         const isCancelled = () => myToken !== this.runToken;
 
         while (!isCancelled() && this.task.completedFloors < this.task.targetFloors) {
@@ -219,7 +222,11 @@ export class PlotDirectorEngine {
                 return;
             }
 
-            const { reply, directorNote, plotDone } = subResult.data;
+            const { reply, directorNote, checkNote, plotDone } = subResult.data;
+            if (checkNote) {
+                this.task.lastCheckNote = checkNote;
+                this.log(`🔎 导演自检：${checkNote.slice(0, 90)}${checkNote.length > 90 ? '...' : ''}`);
+            }
             this.log(`第 ${floorNum} 楼玩家回复已通过安全防火墙（${reply.length} 字）：${reply.slice(0, 48)}${reply.length > 48 ? '...' : ''}`);
 
             const countdownSec = Math.max(0, Number(settings.preSendCountdownSec) || 0);
@@ -251,6 +258,15 @@ export class PlotDirectorEngine {
             }
             saveTaskState(this.task);
             this.log(`✅ 第 ${floorNum}/${this.task.targetFloors} 楼完成。`);
+
+            if (singleStep && floorNum < this.task.targetFloors) {
+                this.task.status = 'PAUSED';
+                this.phase = '试跑暂停';
+                saveTaskState(this.task);
+                this.log(`🧪 单楼试跑完成（第 ${floorNum}/${this.task.targetFloors} 楼）。确认效果满意后可点“继续推进”。`);
+                this._emit();
+                return;
+            }
 
             if (plotDone && floorNum < this.task.targetFloors) {
                 this.log('检测到 [PLOT_DONE] 提前收尾标记，本段剧情已自然圆满结束！');

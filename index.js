@@ -1,5 +1,6 @@
 import { PLUGIN_VERSION } from './src/defaults.js';
 import { loadSettings, getSTContext } from './src/storage.js';
+import { initPromptViewerCapture } from './src/contextExtractor.js';
 import { PlotDirectorEngine } from './src/engine.js';
 import { DirectorUI } from './src/ui.js';
 
@@ -8,6 +9,8 @@ let initialized = false;
 function initExtension() {
     if (initialized) return;
     initialized = true;
+
+    initPromptViewerCapture();
 
     const settings = loadSettings();
     let ui = null;
@@ -29,7 +32,7 @@ function initExtension() {
         start: () => engine.startOrResume(),
     };
 
-    console.log(`[自动剧情导演] v${PLUGIN_VERSION} 已加载（双层预设架构 · 兼容 SillyTavern & TauriTavern）`);
+    console.log(`[自动剧情导演] v${PLUGIN_VERSION} 已加载（世界书/提示词雷达 + 分楼剧本 + 尾部强锚定）`);
 }
 
 function bootstrap() {
