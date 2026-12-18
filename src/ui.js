@@ -1,4 +1,4 @@
-import { PLUGIN_VERSION } from './defaults.js';
+import { PLUGIN_VERSION, REPLY_OUTPUT_STYLES } from './defaults.js';
 import {
     getSTContext,
     saveSettings,
@@ -438,7 +438,7 @@ export class DirectorUI {
 
                         <hr class="apd-hr" />
                         <div class="apd-check-row">
-                            <label><input type="checkbox" id="apd-role-shield" /> 启用「玩家身份防抢戏护盾」（强烈推荐：只借用主预设文风与破限，防止主预设把副 API 带偏成旁白/GM）</label>
+                            <label><input type="checkbox" id="apd-role-shield" /> 启用「防主预设带偏护盾」（强烈推荐：保留主预设破限与尺度，防止主预设把副 API 带偏成小说正文开头/旁白/状态栏）</label>
                             <label><input type="checkbox" id="apd-use-style-params" /> 若基础预设含温度/Top_P等采样参数，优先套用到副 API</label>
                         </div>
                         <div class="apd-field">
@@ -452,6 +452,20 @@ export class DirectorUI {
                         <div class="apd-layer-banner">
                             <strong>🥈 第二层：剧情推进提示词模板</strong>
                             <div>排在第一层基础预设之后，专门负责指挥 AI 如何按大纲、楼层阶段和导演笔记推进剧情。</div>
+                        </div>
+
+                        <div class="apd-subcard">
+                            <div class="apd-field" style="margin-bottom:6px;">
+                                <label>🎯 输出形态（核心：解决“只写正文开头、细节全漏”的关键）</label>
+                                <select id="apd-reply-output-style">
+                                    <option value="outline_director">🎬 剧情走向概要模式（推荐：写全本楼事件/角色反应/亲密细节，交由正文AI扩写）</option>
+                                    <option value="hybrid_ooc">🎭 简短玩家行动 + 括号剧情指令（兼顾代入感与细节完整）</option>
+                                    <option value="pure_rp">💬 纯玩家沉浸扮演（旧版模式，只写玩家单方言行）</option>
+                                </select>
+                            </div>
+                            <div class="apd-check-row" style="margin:4px 0 0;">
+                                <label><input type="checkbox" id="apd-scene-stop-guard" /> 强制附带「本楼结尾定格刹车点」（防正文 AI 写完擅自快进回家或乱编新支线）</label>
+                            </div>
                         </div>
 
                         <div class="apd-field">
@@ -989,6 +1003,8 @@ export class DirectorUI {
             }
         });
 
+        bindSetting('#apd-reply-output-style', 'replyOutputStyle', String);
+        bindSetting('#apd-scene-stop-guard', 'enableSceneStopGuard', Boolean);
         bindSetting('#apd-countdown-sec', 'preSendCountdownSec', v => Math.max(0, Math.min(30, parseInt(v, 10) || 0)));
         bindSetting('#apd-recent-floors', 'recentFloors', v => Math.max(1, Math.min(20, parseInt(v, 10) || 4)));
         bindSetting('#apd-cleanup-regex', 'customCleanupRegex', String);
@@ -1104,6 +1120,8 @@ export class DirectorUI {
         $('#apd-use-style-params').checked = !!s.useStylePresetParams;
         $('#apd-style-extra-top').value = s.styleExtraTopPrompt || '';
 
+        $('#apd-reply-output-style').value = s.replyOutputStyle || 'outline_director';
+        $('#apd-scene-stop-guard').checked = s.enableSceneStopGuard !== false;
         $('#apd-countdown-sec').value = s.preSendCountdownSec;
         $('#apd-recent-floors').value = s.recentFloors;
         $('#apd-cleanup-regex').value = s.customCleanupRegex || '';
@@ -1191,9 +1209,12 @@ export class DirectorUI {
             ? '酒馆主连接'
             : `副API(${this.settings.apiModel || '未填模型'})`;
 
+        const styleObj = REPLY_OUTPUT_STYLES.find(x => x.id === (this.settings.replyOutputStyle || 'outline_director')) || REPLY_OUTPUT_STYLES[0];
+        const shortStyle = styleObj.id === 'outline_director' ? '走向概要' : (styleObj.id === 'hybrid_ooc' ? '行动+括号指令' : '纯玩家扮演');
+
         bar.innerHTML = `
             <span>🎨 <b>预设：</b>${esc(part1Text)}</span>
-            <span>🧭 <b>推进：</b>${esc(tpl.name)}</span>
+            <span>🧭 <b>形态：</b>${esc(shortStyle)}</span>
             <span>🔌 <b>引擎：</b>${esc(engineText)}</span>
         `;
     }

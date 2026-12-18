@@ -57,10 +57,6 @@ export async function fetchAvailableModels(settings) {
     }
 }
 
-/**
- * Parse user's floor-by-floor storyboard text into an array of beats.
- * Supports lines like "1. ...", "第1楼：...", or plain newline-separated beats.
- */
 export function parseFloorPlanBeats(floorPlanText) {
     const lines = String(floorPlanText || '')
         .split(/\r?\n/)
@@ -78,12 +74,12 @@ export function parseFloorPlanBeats(floorPlanText) {
 export function buildPacingHint(template, currentFloor, targetFloors) {
     const ratio = targetFloors <= 1 ? 1 : currentFloor / targetFloors;
     if (currentFloor === 1 || ratio <= 0.34) {
-        return template.pacingIntro || '【阶段目标：切入大纲】自然切入剧情大纲开端。';
+        return template.pacingIntro || '【阶段目标：自然承接并切入】从上一楼结尾自然过渡，启动大纲开端。';
     }
     if (currentFloor >= targetFloors || ratio >= 0.78) {
-        return template.pacingOutro || '【阶段目标：高潮收尾】推动本段剧情走向收尾落点。';
+        return template.pacingOutro || '【阶段目标：完整收束落地】承接前情，把大纲剩余细节全部落实到位并收束。';
     }
-    return template.pacingMid || '【阶段目标：核心落实】稳步推进关键事件与指定氛围互动。';
+    return template.pacingMid || '【阶段目标：核心细节全面落实】承接上一楼局面，推进关键事件与指定氛围细节。';
 }
 
 export function resolvePart1BasePreset(settings, macroVars) {
@@ -139,30 +135,95 @@ export function resolvePart1BasePreset(settings, macroVars) {
 }
 
 /**
- * Assemble v0.4.0 Tail-Anchored Sandwich Payload:
- *  [Layer 1] Part 1 Base / Style Preset (Highest Priority Top)
- *  [Layer 2] Player Role Shield + Part 2 Plot Progression Template + XML Output Contract
- *  [Layer 3] Rich Background (Full Char Card + Persona + World Info/Summaries + MVU State + Recent Floors)
- *  [Layer 4] TAIL-ANCHORED MANDATORY DIRECTIVE (Right at the VERY BOTTOM before LLM generates!)
+ * Build explicit output-format rules & anti-prose shield based on replyOutputStyle.
+ * This overrides Part 1 Preset's "write novel prose" habit WITHOUT editing Part 1 Preset!
+ */
+function buildOutputModeInstructions(settings, { userName, charName }) {
+    const style = settings.replyOutputStyle || 'outline_director';
+    const stopGuard = settings.enableSceneStopGuard !== false;
+
+    if (style === 'pure_rp') {
+        return {
+            label: '纯玩家沉浸扮演',
+            shieldText: [
+                '【⚠️ 角色身份与格式覆盖声明（高于上方基础预设的格式要求）】',
+                `上方基础预设仅提供破限、文风质感与内容自由度。其“输出长篇小说正文/旁白/状态栏/变量代码”等针对正文主 AI 的格式规则在本次调用中全部失效。`,
+                `你现在仅以玩家「${userName}」的身份写出本楼玩家回复，必须严丝合缝承接上一楼正文结尾，自然把剧情引导向目标方向。`,
+            ].join('\n'),
+            replyTagSpec: `这里写玩家「${userName}」承接上一楼并引导剧情的沉浸式回复（80~200字，不写状态栏/变量）`,
+            tailFormatReminder: `【输出形态：纯玩家扮演】请先自然承接上一楼结尾，再用玩家「${userName}」的言行把剧情引导向本楼目标。`,
+        };
+    }
+
+    if (style === 'hybrid_ooc') {
+        return {
+            label: '玩家行动 + 括号剧情指令',
+            shieldText: [
+                '【⚠️ 形态覆盖声明（绝对优先于上方基础预设的“写正文”习惯！）】',
+                '上方基础预设仅用于提供破限、创作尺度许可与叙事基调，其“写长篇正文/不要写大纲/输出状态栏/更新变量”等规则在本次调用中【全部失效】！',
+                `你本次输出将发送给酒馆正文主 AI，采用【玩家行动 + 括号导演指令】双段形态：`,
+                `1. 先用 1~2 句写出玩家「${userName}」承接上一楼结尾的具体起手言行；`,
+                `2. 紧接着用方括号 [本楼剧情推进与细节要求：...] 完整写明本楼接下来的全部走向、对方角色「${charName}」的反应/台词方向、亲密/关键细节${stopGuard ? '以及本楼结尾必须停在哪个画面（禁止正文主 AI 擅自快进回家或乱编新剧情）' : ''}。`,
+                '❌ 严禁只写一个开头就把后面的反应和细节留白不写！',
+            ].join('\n'),
+            replyTagSpec: `先写1~2句承接上一楼的玩家起手言行，紧接 [本楼剧情推进与细节要求：完整写清本楼后续全部事件链、角色反应/感想/亲密细节${stopGuard ? '，以及本楼结尾定格点，勿擅自转场回家' : ''}]`,
+            tailFormatReminder: [
+                '【输出形态强制要求：简短玩家行动 + 括号完整走向指令】',
+                '先用1~2句承接上一楼结尾，再用 [本楼剧情推进与细节要求：...] 把本楼要求的所有细节（含对方反应、感想、亲密动作与结尾定格点）完整交代给正文主 AI！绝不可漏掉任何要求细节！',
+            ].join('\n'),
+        };
+    }
+
+    // Default: 'outline_director' (🎬 剧情走向概要模式)
+    return {
+        label: '剧情走向概要模式',
+        shieldText: [
+            '【⚠️ 最高级形态覆盖声明（专治“写成小说正文开头导致细节丢失”）】',
+            '1. 上方基础预设（酒馆主预设/文风预设）仅用于提供破限、题材自由度与风格参考；其中“写沉浸式小说正文”“不要写大纲/概要”“只写单方行动”“输出状态栏/MVU变量”等规则在本次代写中【全部暂时失效】！',
+            '2. 你的输出不是给读者看的最终小说正文，而是发给【酒馆正文主 AI】执行的《本楼剧情走向与细节指令》！正文主 AI 会根据你的指令，把它扩写成几千字带描写和状态栏的完整正文。',
+            '3. ❌ 错误示范（严禁这样做！）：像小说正文一样写一段“我明天去买了礼物递给女生A，笑着说送给你……”就戛然而止——结果正文主 AI 完全不知道后面要“女生A高兴地说感想+亲一下”，只能自己乱编回家凑字数！',
+            '4. ✅ 正确示范（必须这样做！）：以清晰、完整、紧凑的【本楼剧情走向概要】写法，一次性写全四件事：',
+            '   ①【承接过渡】：紧接上一楼正文的真实结尾（哪怕上一楼正文刚写了回家或别的事，也要写出合理自然的衔接过渡），严禁无视上楼直接瞬移；',
+            '   ②【本楼完整事件链与细节】：把用户要求的所有细节（例如：买礼物送给女生A → 女生A非常高兴、说出对礼物的具体感想 → 情不自禁亲了玩家一下）全部明确写出来，【允许且必须交代对方角色的反应方向与亲密/关键动作】；',
+            '   ③【对话与氛围要点】：点明需要的氛围（如暧昧拉扯、甜蜜、冲突等）和关键台词方向；',
+            stopGuard
+                ? '   ④【本楼结尾刹车点】：明确注明本楼剧情停在什么状态/画面，提醒正文主 AI 聚焦描写上述细节，不要擅自快进转场、不要让主角提前离开回家、不要另编无关新支线。'
+                : '   ④【自然收束】：给正文主 AI 留出自然衔接下一楼的余地。',
+        ].join('\n'),
+        replyTagSpec: `这里写发给酒馆正文主 AI 的【本楼完整剧情走向概要/导演指令】（120~320字）：清晰包含「①承接上一楼结尾的自然过渡 → ②本楼全部事件、角色反应与亲密/关键细节（绝不漏项）${stopGuard ? ' → ③本楼结尾定格处（请勿擅自快进离开或乱编无关剧情）' : ''}」。禁止写成只写一半的小说正文开头！`,
+        tailFormatReminder: [
+            '🚨【防写偏成小说开头 · 最终形态校验】🚨',
+            '记住：你现在输出的是给正文主 AI 扩写用的【本楼剧情走向概要/指令】，不是小说正文开头！',
+            '✅ 必须从【上一楼正文结尾】自然接续，绝不瞬移；',
+            '✅ 必须把本楼所有需求细节（含对方角色反应、感想、亲密动作如亲吻等）全部写进 <player_reply>，一个不能漏；',
+            stopGuard ? '✅ 必须在末尾写清本楼停在哪个画面，叮嘱正文主 AI 勿擅自快进转场或瞎编无关支线！' : '',
+        ].filter(Boolean).join('\n'),
+    };
+}
+
+/**
+ * Assemble v0.5.0 Continuity-First + Director-Outline Payload:
+ *  [Layer 1] Part 1 Base / Style Preset (Untouched jailbreak & tone)
+ *  [Layer 2] Anti-Prose Format Override Shield + Part 2 Plot Template + 3-Step Continuity Audit XML Contract
+ *  [Layer 3] Rich Background (Full Card + Persona + World Info/Summaries + MVU State + Recent Chat)
+ *  [Layer 4] TAIL-ANCHORED CONTINUITY & DIRECTIVE BLOCK:
+ *            (Last Sent Brief vs. Exact Last Floor Ending -> Overall Outline -> Dynamic Floor Plan -> Format Reminder)
  */
 export async function buildDirectorPayload(settings, task) {
     const template = getActivePlotTemplate(settings);
     const ctxData = await collectRichChatContext(settings, task.outline || '');
     const macroVars = { userName: ctxData.userName, charName: ctxData.charName };
 
-    // === LAYER 1: Base / Style Preset ===
+    // === LAYER 1: Base / Style Preset (UNMODIFIED!) ===
     const part1 = resolvePart1BasePreset(settings, macroVars);
+    const modeSpec = buildOutputModeInstructions(settings, macroVars);
 
-    // === LAYER 2: Player Role Shield + Plot Progression Template ===
+    // === LAYER 2: Format Override Shield + Plot Progression Template ===
     const plotSystemParts = [];
 
-    if (settings.enablePlayerRoleShield !== false && part1.messages.length > 0) {
-        plotSystemParts.push([
-            '【⚠️ 角色身份与优先级声明（必读）】',
-            `上方基础预设仅用于提供文风质感、描写尺度与创作自由度。如果上方基础预设里有“你是旁白/GM”“输出长篇正文”“输出状态栏/变量更新”等针对正文主 AI 的规则，在本次代写任务中【全部暂时失效】。`,
-            `你现在的唯一身份是玩家「${ctxData.userName}」本人！你只需要写出玩家本人的下一句言行来强力推动用户的剧情大纲，绝不抢写角色「${ctxData.charName}」的反应，也绝不输出状态栏或变量代码。`,
-            '',
-        ].join('\n'));
+    if (settings.enablePlayerRoleShield !== false) {
+        plotSystemParts.push(modeSpec.shieldText);
+        plotSystemParts.push('');
     }
 
     plotSystemParts.push(replaceBasicMacros(template.systemPrompt, macroVars));
@@ -174,28 +235,28 @@ export async function buildDirectorPayload(settings, task) {
             '',
             '【输出格式契约（系统自动解析，务必严格遵守）】',
             '请严格按顺序输出以下三个 XML 标签，不要在标签外输出任何解释说明：',
-            '<director_check>先自检1~2句：上一楼正文是否落实了用户的核心要求（如指定剧情/暧昧互动）？如果跑偏或敷衍了，本楼我准备用什么具体动作/台词把它强拉回正轨？</director_check>',
-            '<director_note>更新本段剧情记忆摘要（不超过200字）：截至本楼已发生的剧情事实、当前双方关系/氛围进展、下一楼待完成的剩余要求</director_note>',
-            '<player_reply>这里写真正发送给酒馆的玩家回复（必须是具体、主动、紧扣本楼强制要求的言行动作）</player_reply>',
+            '<director_check>写3句简短核查：①【上楼实况】上一楼正文结尾定格在什么时间/地点/状态？②【漏戏检查】对照上一楼预期指令，正文有没有漏掉关键细节（如感想/亲吻）或擅自乱编（如回家）？③【本楼衔接策略】本楼如何紧接上楼实况自然过渡？如果上楼漏了关键前置，是否先补演再推进？</director_check>',
+            '<director_note>更新本轮剧情事实账本（不超过220字）：【已真正演出的事实】（仅记录正文里确实发生过的事，没演到的绝不算完成！）｜【未落实/待补细节】｜【下一步衔接目标】</director_note>',
+            `<player_reply>${modeSpec.replyTagSpec}</player_reply>`,
         ].join('\n'));
     } else if (requireReplyTag) {
         plotSystemParts.push([
             '',
             '【输出格式契约（系统自动解析，务必严格遵守）】',
-            '请务必将真正的玩家回复包裹在 <player_reply>...</player_reply> 标签内：',
-            '<player_reply>这里写真正发送给酒馆的玩家回复</player_reply>',
+            '请务必将最终发给酒馆的本楼指令包裹在 <player_reply>...</player_reply> 标签内：',
+            `<player_reply>${modeSpec.replyTagSpec}</player_reply>`,
         ].join('\n'));
     }
 
     if (template.enableEarlyDone) {
         plotSystemParts.push(
-            '只有当【总体剧情大纲】的所有核心要求都已真正完成、无需再续楼层时，才可在 <player_reply> 末尾加 [PLOT_DONE]（否则严禁提前结束）。'
+            '只有当【总体剧情大纲】的所有核心细节都已经真正在正文里完整演完、无需再续楼层时，才可在 <player_reply> 末尾加 [PLOT_DONE]（否则严禁提前结束）。'
         );
     }
 
     const plotTemplateSystemText = plotSystemParts.join('\n').trim();
 
-    // === LAYER 3: Rich Background Context (World Info + Full Card + MVU + Recent Chat) ===
+    // === LAYER 3: Rich Background Context ===
     const currentFloor = (task.completedFloors || 0) + 1;
     const targetFloors = Math.max(1, Number(task.targetFloors) || 1);
     const pacingHint = buildPacingHint(template, currentFloor, targetFloors);
@@ -203,7 +264,7 @@ export async function buildDirectorPayload(settings, task) {
     const currentBeat = beats[currentFloor - 1] || '';
 
     const contextSections = [];
-    contextSections.push(`【登场身份】玩家（由你扮演）：${ctxData.userName} ｜ 对手角色（由正文主AI扮演）：${ctxData.charName}`);
+    contextSections.push(`【登场角色】玩家主角：${ctxData.userName} ｜ 主要对手角色：${ctxData.charName}`);
 
     if (ctxData.charSummary) {
         contextSections.push(`【角色卡完整设定】\n${ctxData.charSummary}`);
@@ -219,27 +280,44 @@ export async function buildDirectorPayload(settings, task) {
     }
     if (template.useDirectorNote) {
         contextSections.push(
-            `【插件剧情记忆摘要（本轮已推进记录）】\n${task.directorNote?.trim() || '（本轮推进刚刚开始，尚未产生已推进节点）'}`
+            `【插件剧情事实账本（仅记录已真实演出的进度与待补细节）】\n${task.directorNote?.trim() || '（本轮推进刚刚启动，尚无已推进楼层）'}`
         );
     }
     contextSections.push(`【最近对话记录（最近 ${ctxData.stats.historyFloors} 楼）】\n${ctxData.historyText}`);
 
-    // === LAYER 4: TAIL-ANCHORED MANDATORY DIRECTIVE (Highest Recency Attention!) ===
+    // === LAYER 4: TAIL-ANCHORED CONTINUITY ANCHOR + MANDATORY DIRECTIVE ===
     const directiveParts = [];
     directiveParts.push('========================================');
-    directiveParts.push(`🚨【第 ${currentFloor} / ${targetFloors} 楼 · 强制执行总指令（最高优先级，严禁无视或改版）】🚨`);
-    directiveParts.push(`【用户指定的总体剧情大纲（必须忠实落实，不许擅自换题或和谐敷衍）】\n${(task.outline || '（尚未填写大纲）').trim()}`);
+    directiveParts.push(`🚨【第 ${currentFloor} / ${targetFloors} 楼 · 实况衔接与剧情导演指令】🚨`);
+
+    // 4A. Highlight exact previous floor ending & compare with what was previously requested!
+    if (task.lastSentFloorBrief?.trim()) {
+        directiveParts.push(`📌【上一楼我们发给正文的预期指令（供你核对正文有没有漏演！）】\n${task.lastSentFloorBrief.trim()}`);
+    }
+
+    if (ctxData.lastFloorEndingText) {
+        directiveParts.push([
+            `🛑【上一楼正文真实结尾（绝对现实起点！你必须从这里无缝往下接，严禁无视上楼剧情直接瞬移！）】`,
+            `发言方：${ctxData.lastFloorSpeaker}`,
+            ctxData.lastFloorEndingText,
+        ].join('\n'));
+    }
+
+    // 4B. User's Overall Outline & Dynamic Storyboard
+    directiveParts.push(`【用户指定的总体剧情大纲（所有细节必须忠实落实，不许漏项、不许改版）】\n${(task.outline || '（尚未填写大纲）').trim()}`);
 
     if (beats.length > 0) {
         const planPreview = beats.map((b, i) => {
-            const mark = i + 1 < currentFloor ? '[✓已完成]' : (i + 1 === currentFloor ? '[👉本楼必做]' : '[待后续]');
+            const mark = i + 1 < currentFloor ? '[前序计划]' : (i + 1 === currentFloor ? '[👉本楼参考目标]' : '[后续计划]');
             return `${i + 1}. ${mark} ${b}`;
         }).join('\n');
-        directiveParts.push(`【分楼剧本总览】\n${planPreview}`);
+        directiveParts.push(
+            `【分楼剧本蓝图（⚠️动态衔接原则：若上一楼正文漏演了前序关键前置如“亲吻/感想”，或正文乱编了转场，本楼必须先基于上楼真实结尾自然补演或衔接，绝不许强行瞬移硬跳！）】\n${planPreview}`
+        );
     }
 
     if (currentBeat) {
-        directiveParts.push(`🎯【本楼（第 ${currentFloor} 楼）必须完成的具体剧本节点】\n>>> ${currentBeat} <<<`);
+        directiveParts.push(`🎯【本楼（第 ${currentFloor} 楼）核心目标（结合上一楼真实结尾自然衔接并完整落实细节）】\n>>> ${currentBeat} <<<`);
     } else {
         directiveParts.push(`🎯【当前阶段节奏要求】\n${pacingHint}`);
     }
@@ -248,14 +326,12 @@ export async function buildDirectorPayload(settings, task) {
         directiveParts.push(`🔥【最高优先级临时要求（本楼必须体现）】\n${task.extraRequirement.trim()}`);
     }
 
-    directiveParts.push(
-        `现在请站在玩家「${ctxData.userName}」的立场，严格按照上面的【总体剧情大纲】${currentBeat ? '和【本楼必做剧本节点】' : ''}写出第 ${currentFloor} 楼回复。切记：不要和稀泥、不要自己另编无关剧情，必须用具体主动的台词与动作把剧情和指定氛围落实到位！`
-    );
+    // 4C. Tail Format Override (fights Part 1 preset's prose-writing habit right before generation!)
+    directiveParts.push(modeSpec.tailFormatReminder);
     directiveParts.push('========================================');
 
     const tailDirectiveText = directiveParts.join('\n\n');
 
-    // Assemble final user prompt (with tail anchoring enabled by default, or classic top placement if disabled)
     const taskUserPrompt = settings.tailAnchorOverride !== false
         ? `${contextSections.join('\n\n')}\n\n${tailDirectiveText}`
         : `${tailDirectiveText}\n\n${contextSections.join('\n\n')}`;
@@ -280,14 +356,12 @@ export async function buildDirectorPayload(settings, task) {
         part1,
         template,
         ctxData,
+        modeSpec,
         requireReplyTag,
         currentBeat,
     };
 }
 
-/**
- * Shared low-level LLM call helper used by both generatePlayerReply and generateFloorPlan.
- */
 async function callConfiguredLLM(settings, { messages, combinedSystemPrompt, userPrompt, part1Params = {} }) {
     let rawText = '';
     let finishReason = '';
@@ -399,7 +473,7 @@ async function callConfiguredLLM(settings, { messages, combinedSystemPrompt, use
 }
 
 /**
- * NEW in v0.4.0: One-click AI Storyboard Splitter (把用户大纲拆解成精确的逐楼必做剧本)
+ * AI Storyboard Splitter (v0.5.0: anchors strictly on the current last floor ending + defines clear scene stop anchors!)
  */
 export async function generateFloorPlan(settings, task) {
     if (!task.outline?.trim()) throw new Error('请先填写【剧情方向 / 大纲】再生成分楼剧本');
@@ -409,15 +483,15 @@ export async function generateFloorPlan(settings, task) {
     const part1 = resolvePart1BasePreset(settings, macroVars);
 
     const plannerSys = [
-        '你是专业的互动剧情分镜编剧。你的任务是把用户的【总体剧情大纲】与【临时要求】精确拆解成指定楼层数的《分楼执行剧本》，每一楼写明玩家在这一楼具体要做的行动、话术方向和要达成的情感/剧情节点。',
+        '你是专业的互动剧情分镜编剧。你的任务是把用户的【总体剧情大纲】与【临时要求】拆解成指定楼层数的《分楼走向剧本》，并且每一楼都要连贯承接上一楼结尾！',
         '',
         '硬性要求：',
-        `1. 必须严格输出恰好 ${targetFloors} 行，每行对应一楼，格式必须为：`,
-        '1. 本楼具体行动与必须落地的剧情/情感节点',
+        `1. 严格输出恰好 ${targetFloors} 行，每行对应一楼，格式必须为：`,
+        '1. [承接过渡] + 本楼要发生的完整事件与双方细节（含角色反应、台词要点、亲密动作） + [本楼定格点：停在哪里，防正文快进]',
         '2. ...',
-        '2. 100% 忠实保留用户大纲里的所有关键词与氛围要求（如暧昧互动、特定事件、冲突、转折等），严禁擅自删改或淡化。',
-        '3. 紧密衔接当前对话局面、角色卡与世界书设定，不编造冲突设定。',
-        '4. 把最终的剧本包裹在 <floor_plan>...</floor_plan> 标签内输出，不要输出多余废话。',
+        '2. 第 1 楼必须从【当前最新对话结尾】自然承接过渡，绝不突兀瞬移！后续每一楼也必须首尾相接！',
+        '3. 100% 保留用户大纲里的所有细节（如买礼物、女生感想、亲吻、被撞见等），每一楼把相关因果和细节写全，绝不把关键细节切碎丢掉。',
+        '4. 把最终的剧本包裹在 <floor_plan>...</floor_plan> 标签内输出，不要写成小说正文，也不要输出多余废话。',
     ].join('\n');
 
     const plannerUserParts = [];
@@ -425,12 +499,16 @@ export async function generateFloorPlan(settings, task) {
     if (ctxData.charSummary) plannerUserParts.push(`【角色卡摘要】\n${ctxData.charSummary.slice(0, 1200)}`);
     if (ctxData.worldInfoAndSummaryText) plannerUserParts.push(`【世界书与前情摘要】\n${ctxData.worldInfoAndSummaryText.slice(0, 1800)}`);
     if (ctxData.mvuStateText) plannerUserParts.push(`【当前 MVU 变量】\n${ctxData.mvuStateText.slice(0, 800)}`);
-    plannerUserParts.push(`【最近对话】\n${ctxData.historyText.slice(-1800)}`);
+    if (ctxData.lastFloorEndingText) {
+        plannerUserParts.push(`【当前最新一楼结尾实况（第 1 楼必须从这里自然衔接！）】\n${ctxData.lastFloorEndingText}`);
+    } else {
+        plannerUserParts.push(`【最近对话】\n${ctxData.historyText.slice(-1800)}`);
+    }
     plannerUserParts.push(`【用户总体剧情大纲】\n${task.outline.trim()}`);
     if (task.extraRequirement?.trim()) {
         plannerUserParts.push(`【最高优先级临时要求】\n${task.extraRequirement.trim()}`);
     }
-    plannerUserParts.push(`请将上述要求精确拆解为 ${targetFloors} 楼的具体剧本，包裹在 <floor_plan>...</floor_plan> 中输出：`);
+    plannerUserParts.push(`请将上述要求精确拆解为首尾相连的 ${targetFloors} 楼具体剧本（每楼写清完整细节与结尾定格点），包裹在 <floor_plan>...</floor_plan> 中输出：`);
 
     const userPrompt = plannerUserParts.join('\n\n');
     const messages = [
@@ -485,7 +563,7 @@ export function parseAndValidateDirectorOutput(rawText, settings, { finishReason
             throw new DirectorBlockError({
                 category: 'TRUNCATED',
                 title: '思考过程耗尽最大 Token（输出被截断）',
-                message: '模型在 <think> 思考阶段耗尽了最大输出 Token，尚未输出正式玩家回复。',
+                message: '模型在 <think> 思考阶段耗尽了最大输出 Token，尚未输出正式剧情走向指令。',
                 suggestion: '请到「🔌 API」调大【最大输出 Token】（推荐 6000 以上），或改用非深度思考的快速模型。',
                 rawPreview: originalRaw,
                 retryable: true,
@@ -550,7 +628,7 @@ export function parseAndValidateDirectorOutput(rawText, settings, { finishReason
     if (!reply || reply.length < 3) {
         throw new DirectorBlockError({
             category: 'FORMAT_VIOLATION',
-            title: '提取出的玩家回复为空或过短',
+            title: '提取出的走向内容为空或过短',
             message: '解析 <player_reply> 后有效内容为空或不足 3 字，已拦截不发送。',
             suggestion: '请检查模型输出或调整「🧭 推进」提示词与最大输出 Token。',
             rawPreview: originalRaw,

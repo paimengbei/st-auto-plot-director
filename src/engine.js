@@ -67,6 +67,7 @@ export class PlotDirectorEngine {
         this.task.completedFloors = 0;
         this.task.directorNote = '';
         this.task.lastCheckNote = '';
+        this.task.lastSentFloorBrief = '';
         this.task.status = 'IDLE';
         this.task.lastError = '';
         this.task.lastErrorCategory = '';
@@ -253,6 +254,7 @@ export class PlotDirectorEngine {
             }
 
             this.task.completedFloors = floorNum;
+            this.task.lastSentFloorBrief = finalTextToSend;
             if (directorNote) {
                 this.task.directorNote = directorNote;
             }

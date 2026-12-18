@@ -238,6 +238,9 @@ export async function collectRichChatContext(settings, outlineText = '') {
             userName: '玩家',
             charName: '角色',
             historyText: '（当前未打开角色聊天，仅预览结构）',
+            lastFloorSpeaker: '',
+            lastFloorFullText: '',
+            lastFloorEndingText: '',
             charSummary: '',
             personaSummary: '',
             worldInfoAndSummaryText: '',
@@ -281,6 +284,33 @@ export async function collectRichChatContext(settings, outlineText = '') {
         return `[最近第${i + 1}条 | ${speaker}]\n${content}`;
     });
     const historyText = historyLines.join('\n\n') || '（暂无对话记录，这是剧情开始）';
+
+    // v0.5.0: Separately extract the EXACT most recent message (usually the last main AI story floor)
+    // so the sub-API MUST anchor on how the previous floor actually ended without hallucinating or teleporting!
+    let lastFloorSpeaker = '';
+    let lastFloorFullText = '';
+    let lastFloorEndingText = '';
+    const lastVisibleMsg = visibleChat[visibleChat.length - 1];
+    if (lastVisibleMsg && lastVisibleMsg.mes) {
+        lastFloorSpeaker = lastVisibleMsg.is_user
+            ? `${userName}(玩家)`
+            : `${lastVisibleMsg.name || charName}(上一楼正文主AI)`;
+        let cleanLast = String(lastVisibleMsg.mes || '')
+            .replace(/<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, '')
+            .replace(/<details[\s\S]*?<\/details>/gi, '')
+            .replace(/<style[\s\S]*?<\/style>/gi, '')
+            .replace(/<script[\s\S]*?<\/script>/gi, '')
+            .replace(/<[^>]+>/g, '')
+            .replace(/\n{3,}/g, '\n\n')
+            .trim();
+        // Keep up to the last 2200 chars of the previous floor (prioritizing the ending!)
+        lastFloorFullText = cleanLast.length > 2200
+            ? '...(前段略)...\n' + cleanLast.slice(-2200)
+            : cleanLast;
+        lastFloorEndingText = cleanLast.length > 650
+            ? '...(上文略)...\n' + cleanLast.slice(-650)
+            : cleanLast;
+    }
 
     // 1. Full Character Card (no tiny 600-char chop!)
     let charSummary = '';
@@ -361,6 +391,9 @@ export async function collectRichChatContext(settings, outlineText = '') {
         userName,
         charName,
         historyText,
+        lastFloorSpeaker,
+        lastFloorFullText,
+        lastFloorEndingText,
         charSummary,
         personaSummary,
         worldInfoAndSummaryText,

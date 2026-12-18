@@ -71,6 +71,11 @@ export function loadSettings() {
         if (stored?.includeUserPersona === undefined) merged.includeUserPersona = true;
         if (stored?.tailAnchorOverride === undefined) merged.tailAnchorOverride = true;
         if (stored?.enablePlayerRoleShield === undefined) merged.enablePlayerRoleShield = true;
+    }
+    if (prevSchema < SETTINGS_SCHEMA_VERSION) {
+        // v0.5.0: default to 'outline_director' (剧情走向概要模式) + Scene Stop Guard
+        if (!stored?.replyOutputStyle) merged.replyOutputStyle = 'outline_director';
+        if (stored?.enableSceneStopGuard === undefined) merged.enableSceneStopGuard = true;
         merged.settingsSchemaVersion = SETTINGS_SCHEMA_VERSION;
     }
 
