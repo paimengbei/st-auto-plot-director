@@ -231,8 +231,9 @@ export class DirectorUI {
             <div id="apd-banner-msg" class="apd-banner-msg"></div>
             <div class="apd-banner-actions">
                 <button type="button" class="apd-btn apd-btn-primary" id="apd-banner-retry">🔄 重试并继续</button>
-                <button type="button" class="apd-btn apd-btn-warn" id="apd-banner-skip">⏭ 跳过本楼继续</button>
-                <button type="button" class="apd-btn" id="apd-banner-panel">打开面板</button>
+                <button type="button" class="apd-btn" id="apd-banner-go-style">🎨 调预设</button>
+                <button type="button" class="apd-btn" id="apd-banner-go-api">🔌 调API</button>
+                <button type="button" class="apd-btn apd-btn-warn" id="apd-banner-skip">⏭ 跳过本楼</button>
             </div>
         `;
         document.body.appendChild(banner);
@@ -247,9 +248,13 @@ export class DirectorUI {
             this.hideBanner();
             this.engine.skipErrorFloorAndContinue();
         });
-        banner.querySelector('#apd-banner-panel').addEventListener('click', () => {
+        banner.querySelector('#apd-banner-go-style').addEventListener('click', () => {
             this.hideBanner();
-            this.openPanel();
+            this.openPanel('style');
+        });
+        banner.querySelector('#apd-banner-go-api').addEventListener('click', () => {
+            this.hideBanner();
+            this.openPanel('api');
         });
     }
 
@@ -533,12 +538,12 @@ export class DirectorUI {
                                     <input type="number" id="apd-api-temp" step="0.05" min="0" max="2" value="0.75" />
                                 </div>
                                 <div class="apd-field">
-                                    <label>最大 Token</label>
-                                    <input type="number" id="apd-api-tokens" step="50" min="64" max="4096" value="500" />
+                                    <label>最大输出 Token</label>
+                                    <input type="number" id="apd-api-tokens" step="100" min="64" max="65536" value="6000" title="控制单次最大输出长度（含思考模型的思考过程），推荐 6000+" />
                                 </div>
                                 <div class="apd-field">
                                     <label>超时(秒)</label>
-                                    <input type="number" id="apd-api-timeout" min="10" max="180" value="45" />
+                                    <input type="number" id="apd-api-timeout" min="10" max="300" value="60" />
                                 </div>
                             </div>
                         </div>
@@ -551,6 +556,18 @@ export class DirectorUI {
 
                     <!-- TAB 5: GUARD -->
                     <div class="apd-tab-pane" data-pane="guard">
+                        <div class="apd-section-title">🛡️ 发送前防污防火墙（防报错 / 审核拦截 / AI拒答写入楼层）</div>
+                        <div class="apd-check-row">
+                            <label><input type="checkbox" id="apd-strict-tag-gate" /> 严格校验 &lt;player_reply&gt; 标签契约（未闭合绝不发进聊天，最治本）</label>
+                            <label><input type="checkbox" id="apd-enable-refusal-scan" /> 启用内置报错与 AI 拒答特征拦截（拦截 blockReason / 拒答话术）</label>
+                            <label><input type="checkbox" id="apd-pause-on-refusal" /> 命中审核拦截/AI拒答时立即暂停报警（不浪费重试，提示调预设）</label>
+                        </div>
+                        <div class="apd-field">
+                            <label>自定义拦截关键词/正则 <span class="apd-hint">（可选，命中则拦截并暂停，用 | 分隔）</span></label>
+                            <input type="text" id="apd-custom-block-kw" placeholder="例如：无法为您生成|内容违规|blocked" />
+                        </div>
+
+                        <hr class="apd-hr" />
                         <div class="apd-section-title">🔁 双向重试与正文体检</div>
                         <div class="apd-row-2">
                             <div class="apd-field">
@@ -916,7 +933,7 @@ export class DirectorUI {
         bindSetting('#apd-api-key', 'apiKey', String);
         bindSetting('#apd-api-model', 'apiModel', String);
         bindSetting('#apd-api-temp', 'apiTemperature', v => Number(v) || 0.75);
-        bindSetting('#apd-api-tokens', 'apiMaxTokens', v => parseInt(v, 10) || 500);
+        bindSetting('#apd-api-tokens', 'apiMaxTokens', v => Math.max(64, parseInt(v, 10) || 6000));
         bindSetting('#apd-api-timeout', 'apiTimeoutSec', v => parseInt(v, 10) || 45);
 
         $('#apd-fetch-models').addEventListener('click', async () => {
@@ -962,6 +979,11 @@ export class DirectorUI {
         // ============================================================
         // TAB 5: Guard Events
         // ============================================================
+        bindSetting('#apd-strict-tag-gate', 'strictReplyTagGate', Boolean);
+        bindSetting('#apd-enable-refusal-scan', 'enableRefusalScanner', Boolean);
+        bindSetting('#apd-pause-on-refusal', 'pauseImmediatelyOnRefusal', Boolean);
+        bindSetting('#apd-custom-block-kw', 'customBlockKeywords', String);
+
         bindSetting('#apd-sub-retries', 'maxSubRetries', v => Math.max(0, Math.min(10, parseInt(v, 10) || 0)));
         bindSetting('#apd-main-retries', 'maxMainRetries', v => Math.max(0, Math.min(10, parseInt(v, 10) || 0)));
         bindSetting('#apd-main-watchdog', 'mainWatchdogSec', v => Math.max(20, Math.min(600, parseInt(v, 10) || 180)));
@@ -1019,6 +1041,11 @@ export class DirectorUI {
         $('#apd-api-tokens').value = s.apiMaxTokens;
         $('#apd-api-timeout').value = s.apiTimeoutSec;
         this._toggleApiModeBox();
+
+        $('#apd-strict-tag-gate').checked = s.strictReplyTagGate !== false;
+        $('#apd-enable-refusal-scan').checked = s.enableRefusalScanner !== false;
+        $('#apd-pause-on-refusal').checked = s.pauseImmediatelyOnRefusal !== false;
+        $('#apd-custom-block-kw').value = s.customBlockKeywords || '';
 
         $('#apd-sub-retries').value = s.maxSubRetries;
         $('#apd-main-retries').value = s.maxMainRetries;
@@ -1267,7 +1294,14 @@ export class DirectorUI {
 
         const errBox = $('#apd-error-box');
         if (task.status === 'ERROR_PAUSED' && task.lastError) {
-            errBox.textContent = `⚠ ${task.lastError}`;
+            const parts = [`<div><strong>⚠ ${esc(task.lastError)}</strong></div>`];
+            if (task.lastErrorSuggestion) {
+                parts.push(`<div class="apd-err-suggest">💡 ${esc(task.lastErrorSuggestion)}</div>`);
+            }
+            if (task.lastBlockedRawText) {
+                parts.push(`<pre class="apd-err-raw">${esc(task.lastBlockedRawText.slice(0, 420))}</pre>`);
+            }
+            errBox.innerHTML = parts.join('');
             errBox.classList.remove('apd-hidden');
         } else {
             errBox.classList.add('apd-hidden');
@@ -1279,10 +1313,21 @@ export class DirectorUI {
         ).join('') || '<div class="apd-log-item">暂无日志</div>';
     }
 
-    openPanel() {
+    switchTab(tabName) {
+        if (!this.modalEl || !tabName) return;
+        this.settings.activeTab = tabName;
+        saveSettings(this.settings);
+        this.modalEl.querySelectorAll('.apd-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
+        this.modalEl.querySelectorAll('.apd-tab-pane').forEach(p => p.classList.toggle('active', p.dataset.pane === tabName));
+        if (tabName === 'style') this._renderStylePresetSection();
+        if (tabName === 'task') this._renderActiveComboBar();
+    }
+
+    openPanel(tabName = null) {
         if (!this.modalEl) return;
         this.panelOpen = true;
         this.modalEl.classList.remove('apd-hidden');
+        if (tabName) this.switchTab(tabName);
         this._renderActiveComboBar();
         if (this.latestState) this.renderState(this.latestState);
     }

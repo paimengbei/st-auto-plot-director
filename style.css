@@ -1,4 +1,4 @@
-/* 自动剧情导演 (Auto Plot Director) v0.2.0 - Scoped & Mobile-First Styles */
+/* 自动剧情导演 (Auto Plot Director) v0.3.0 - Scoped & Mobile-First Styles */
 
 .apd-hidden {
     display: none !important;
@@ -118,6 +118,7 @@
 }
 
 .apd-banner-msg {
+    white-space: pre-line;
     font-size: 12.5px;
     line-height: 1.5;
     color: #ffd5d8;
@@ -591,4 +592,24 @@
     .apd-row-2, .apd-row-3 {
         grid-template-columns: 1fr;
     }
+}
+
+
+.apd-err-suggest {
+    margin-top: 5px;
+    color: #ffe2a8;
+    font-size: 11.5px;
+}
+
+.apd-err-raw {
+    margin: 6px 0 0;
+    padding: 6px 8px;
+    background: rgba(0, 0, 0, 0.35);
+    border-radius: 6px;
+    color: #ffd5d8;
+    font-size: 11px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 110px;
+    overflow-y: auto;
 }

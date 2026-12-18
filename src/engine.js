@@ -1,5 +1,6 @@
 import { getSTContext, saveTaskState, loadTaskState } from './storage.js';
 import { generatePlayerReply } from './api.js';
+import { DirectorBlockError, scanTextForErrorOrRefusal } from './safetyFilter.js';
 import { snapshotMvuData, waitForMvuAndSettle } from './mvuGuard.js';
 import { alertManager } from './alertManager.js';
 
@@ -67,6 +68,9 @@ export class PlotDirectorEngine {
         this.task.directorNote = '';
         this.task.status = 'IDLE';
         this.task.lastError = '';
+        this.task.lastErrorCategory = '';
+        this.task.lastErrorSuggestion = '';
+        this.task.lastBlockedRawText = '';
         this.phase = '待机';
         this.subRetryCount = 0;
         this.mainRetryCount = 0;
@@ -115,6 +119,9 @@ export class PlotDirectorEngine {
 
         this.task.status = 'RUNNING';
         this.task.lastError = '';
+        this.task.lastErrorCategory = '';
+        this.task.lastErrorSuggestion = '';
+        this.task.lastBlockedRawText = '';
         saveTaskState(this.task);
 
         const myToken = ++this.runToken;
@@ -130,7 +137,12 @@ export class PlotDirectorEngine {
             await this._runLoop(myToken);
         } catch (err) {
             if (myToken === this.runToken) {
-                await this._enterErrorPause(`运行异常：${err?.message || err}`);
+                await this._enterErrorPause({
+                    title: '运行发生未捕获异常',
+                    message: err?.message || String(err),
+                    category: 'PROXY_ERROR',
+                    suggestion: '请查看运行日志，确认配置后点击继续。',
+                });
             }
         } finally {
             if (myToken === this.runToken) {
@@ -145,29 +157,48 @@ export class PlotDirectorEngine {
         if (this.task.status === 'ERROR_PAUSED') {
             this.task.completedFloors = Math.min(this.task.targetFloors, this.task.completedFloors + 1);
             this.task.lastError = '';
+            this.task.lastErrorCategory = '';
+            this.task.lastErrorSuggestion = '';
+            this.task.lastBlockedRawText = '';
             saveTaskState(this.task);
             this.log(`已手动跳过异常楼层，进度推进至 ${this.task.completedFloors}/${this.task.targetFloors}。`, 'warn');
         }
         await this.startOrResume();
     }
 
-    async _enterErrorPause(errorMessage) {
+    async _enterErrorPause(errInfo) {
+        const info = typeof errInfo === 'string'
+            ? { title: '自动剧情导演异常暂停', message: errInfo, category: 'PROXY_ERROR', suggestion: '', rawPreview: '' }
+            : errInfo;
+
         const settings = this.getSettings();
         this.runToken++;
         this.isLoopActive = false;
         this.task.status = 'ERROR_PAUSED';
-        this.task.lastError = errorMessage;
-        this.phase = '异常暂停';
+        this.task.lastError = info.message || '未知异常';
+        this.task.lastErrorCategory = info.category || '';
+        this.task.lastErrorSuggestion = info.suggestion || '';
+        this.task.lastBlockedRawText = info.rawPreview || '';
+        this.phase = (info.category === 'POLICY_BLOCK' || info.category === 'AI_REFUSAL') ? '拦截暂停' : '异常暂停';
         saveTaskState(this.task);
         await alertManager.releaseWakeLock();
 
-        this.log(`❌ ${errorMessage}`, 'error');
+        this.log(`❌ [${info.title || '异常'}] ${info.message}`, 'error');
+        if (info.rawPreview) {
+            this.log(`↳ 拦截到的原始返回：${info.rawPreview.slice(0, 180)}`, 'warn');
+        }
         this._emit();
 
+        const fullBannerMsg = [
+            info.message,
+            info.suggestion ? `💡 建议：${info.suggestion}` : '',
+            info.rawPreview ? `📄 拦截原文：${info.rawPreview.slice(0, 220)}${info.rawPreview.length > 220 ? '...' : ''}` : '',
+        ].filter(Boolean).join('\n');
+
         await alertManager.triggerStrongAlert(settings, {
-            title: `自动剧情导演异常（第 ${this.task.completedFloors + 1}/${this.task.targetFloors} 楼）`,
-            message: errorMessage,
-            onShowBanner: this.onShowBanner,
+            title: `${info.title || '自动剧情导演异常'}（第 ${this.task.completedFloors + 1}/${this.task.targetFloors} 楼）`,
+            message: fullBannerMsg,
+            onShowBanner: (t, m) => this.onShowBanner?.(t, m, info.category),
         });
     }
 
@@ -184,12 +215,12 @@ export class PlotDirectorEngine {
             const subResult = await this._runSubApiWithRetries(settings, floorNum, isCancelled);
             if (isCancelled()) return;
             if (!subResult.ok) {
-                await this._enterErrorPause(subResult.error);
+                await this._enterErrorPause(subResult.errorInfo);
                 return;
             }
 
             const { reply, directorNote, plotDone } = subResult.data;
-            this.log(`第 ${floorNum} 楼玩家回复已生成（${reply.length} 字）：${reply.slice(0, 48)}${reply.length > 48 ? '...' : ''}`);
+            this.log(`第 ${floorNum} 楼玩家回复已通过安全防火墙（${reply.length} 字）：${reply.slice(0, 48)}${reply.length > 48 ? '...' : ''}`);
 
             const countdownSec = Math.max(0, Number(settings.preSendCountdownSec) || 0);
             if (countdownSec > 0) {
@@ -210,7 +241,7 @@ export class PlotDirectorEngine {
             const mainResult = await this._sendAndWaitMainWithRetries(settings, floorNum, finalTextToSend, isCancelled);
             if (isCancelled()) return;
             if (!mainResult.ok) {
-                await this._enterErrorPause(mainResult.error);
+                await this._enterErrorPause(mainResult.errorInfo);
                 return;
             }
 
@@ -243,10 +274,10 @@ export class PlotDirectorEngine {
 
     async _runSubApiWithRetries(settings, floorNum, isCancelled) {
         const maxRetries = Math.max(0, Number(settings.maxSubRetries) || 3);
-        let lastErr = '未知错误';
+        let lastErrObj = null;
 
         for (let attempt = 0; attempt <= maxRetries; attempt++) {
-            if (isCancelled()) return { ok: false, error: '已取消' };
+            if (isCancelled()) return { ok: false, errorInfo: { message: '已取消' } };
             this.subRetryCount = attempt;
             if (attempt > 0) {
                 const waitSec = Math.min(20, 3 * Math.pow(2, attempt - 1));
@@ -254,7 +285,7 @@ export class PlotDirectorEngine {
                 this._emit();
                 this.log(`副 API 第 ${attempt}/${maxRetries} 次重试（等待 ${waitSec}s）...`, 'warn');
                 await sleep(waitSec * 1000);
-                if (isCancelled()) return { ok: false, error: '已取消' };
+                if (isCancelled()) return { ok: false, errorInfo: { message: '已取消' } };
             }
 
             try {
@@ -262,14 +293,39 @@ export class PlotDirectorEngine {
                 this.subRetryCount = 0;
                 return { ok: true, data };
             } catch (err) {
-                lastErr = err?.message || String(err);
-                this.log(`第 ${floorNum} 楼副 API 失败：${lastErr}`, 'warn');
+                const blockErr = err instanceof DirectorBlockError
+                    ? err
+                    : new DirectorBlockError({
+                        category: 'PROXY_ERROR',
+                        title: '副 API 调用异常',
+                        message: err?.message || String(err),
+                        retryable: true,
+                    });
+
+                lastErrObj = blockErr;
+                this.log(`第 ${floorNum} 楼副 API 被拦截/失败 [${blockErr.category}]：${blockErr.message}`, 'warn');
+
+                // Non-retryable config/auth error -> stop immediately!
+                if (blockErr.category === 'AUTH_OR_CONFIG') {
+                    return { ok: false, errorInfo: blockErr };
+                }
+
+                // Policy Block or AI Refusal -> if user enabled immediate pause (default ON), don't waste retries!
+                if ((blockErr.category === 'POLICY_BLOCK' || blockErr.category === 'AI_REFUSAL') && settings.pauseImmediatelyOnRefusal !== false) {
+                    return { ok: false, errorInfo: blockErr };
+                }
             }
         }
 
         return {
             ok: false,
-            error: `副 API 连续失败 ${maxRetries + 1} 次（最后错误：${lastErr}）。请检查网络、API Key 或模型配置后点击继续。`,
+            errorInfo: {
+                category: lastErrObj?.category || 'PROXY_ERROR',
+                title: lastErrObj?.title || '副 API 多次重试失败',
+                message: `副 API 连续失败 ${maxRetries + 1} 次（最后原因：${lastErrObj?.message || '未知错误'}）。未向聊天发送任何异常文本。`,
+                suggestion: lastErrObj?.suggestion || '请检查网络、预设或副 API 参数后点击继续。',
+                rawPreview: lastErrObj?.rawPreview || '',
+            },
         };
     }
 
@@ -281,10 +337,10 @@ export class PlotDirectorEngine {
         const prevMvuSnap = snapshotMvuData(prevLastMsgId);
 
         let userMessageSent = false;
-        let lastErr = '正文生成未知错误';
+        let lastErrInfo = { category: 'MAIN_ERROR', title: '酒馆正文异常', message: '正文生成未知错误', suggestion: '' };
 
         for (let attempt = 0; attempt <= maxRetries; attempt++) {
-            if (isCancelled()) return { ok: false, error: '已取消' };
+            if (isCancelled()) return { ok: false, errorInfo: { message: '已取消' } };
             this.mainRetryCount = attempt;
 
             if (!userMessageSent) {
@@ -299,7 +355,7 @@ export class PlotDirectorEngine {
                 this._emit();
                 this.log(`正文第 ${attempt}/${maxRetries} 次重试（等待 ${waitSec}s 后重刷）...`, 'warn');
                 await sleep(waitSec * 1000);
-                if (isCancelled()) return { ok: false, error: '已取消' };
+                if (isCancelled()) return { ok: false, errorInfo: { message: '已取消' } };
 
                 await this._triggerMainRetry(settings);
             }
@@ -308,22 +364,37 @@ export class PlotDirectorEngine {
             this._emit();
 
             const genResult = await this._waitForMainGenerationEnd(settings, isCancelled);
-            if (isCancelled()) return { ok: false, error: '已取消' };
+            if (isCancelled()) return { ok: false, errorInfo: { message: '已取消' } };
 
             if (!genResult.ok) {
-                lastErr = genResult.reason;
-                this.log(`第 ${floorNum} 楼正文生成异常：${lastErr}`, 'warn');
+                lastErrInfo = {
+                    category: 'MAIN_ERROR',
+                    title: '酒馆正文生成中断/超时',
+                    message: genResult.reason,
+                    suggestion: '请检查酒馆主 API 连通性或节点状态。',
+                };
+                this.log(`第 ${floorNum} 楼正文生成异常：${genResult.reason}`, 'warn');
                 this._tryStopSTGeneration();
                 continue;
             }
 
             await sleep(500);
-            if (isCancelled()) return { ok: false, error: '已取消' };
+            if (isCancelled()) return { ok: false, errorInfo: { message: '已取消' } };
 
             const health = this._checkMainReplyHealth(settings, prevChatLen);
             if (!health.ok) {
-                lastErr = health.reason;
-                this.log(`第 ${floorNum} 楼正文体检未通过：${lastErr}`, 'warn');
+                lastErrInfo = health.errorInfo || {
+                    category: 'MAIN_ERROR',
+                    title: '酒馆正文体检未通过',
+                    message: health.reason,
+                    suggestion: '可点击重刷当前楼层或检查酒馆主预设。',
+                };
+                this.log(`第 ${floorNum} 楼正文体检未通过：${lastErrInfo.message}`, 'warn');
+
+                // If main ST reply itself was a policy block / AI refusal and immediate pause is ON -> pause so user can fix!
+                if ((lastErrInfo.category === 'POLICY_BLOCK' || lastErrInfo.category === 'AI_REFUSAL') && settings.pauseImmediatelyOnRefusal !== false) {
+                    return { ok: false, errorInfo: lastErrInfo };
+                }
                 continue;
             }
 
@@ -339,15 +410,17 @@ export class PlotDirectorEngine {
                 onLog: (msg) => this.log(msg),
             });
 
-            if (mvuRes.cancelled || isCancelled()) return { ok: false, error: '已取消' };
+            if (mvuRes.cancelled || isCancelled()) return { ok: false, errorInfo: { message: '已取消' } };
 
             if (!mvuRes.ok) {
-                lastErr = mvuRes.reason;
+                lastErrInfo = {
+                    category: 'MAIN_ERROR',
+                    title: 'MVU 变量守护未通过',
+                    message: mvuRes.reason,
+                    suggestion: '请检查当前楼层变量是否正确写入，再决定继续或重刷。',
+                };
                 if (mvuRes.policy === 'pause') {
-                    return {
-                        ok: false,
-                        error: `MVU 变量守护触发严格暂停：${lastErr}。请确认变量状态后手动继续。`,
-                    };
+                    return { ok: false, errorInfo: lastErrInfo };
                 }
                 this.log('MVU 校验未通过，准备自动重刷当前正文楼层...', 'warn');
                 continue;
@@ -359,7 +432,13 @@ export class PlotDirectorEngine {
 
         return {
             ok: false,
-            error: `酒馆正文/MVU 连续失败 ${maxRetries + 1} 次（最后原因：${lastErr}）。已暂停防乱档，请检查主 API 或变量后继续。`,
+            errorInfo: {
+                category: lastErrInfo.category || 'MAIN_ERROR',
+                title: lastErrInfo.title || '酒馆正文多次失败',
+                message: `酒馆正文/MVU 连续失败 ${maxRetries + 1} 次（最后原因：${lastErrInfo.message}）。已暂停防乱档。`,
+                suggestion: lastErrInfo.suggestion || '请检查酒馆主 API、主预设或变量后继续。',
+                rawPreview: lastErrInfo.rawPreview || '',
+            },
         };
     }
 
@@ -523,6 +602,13 @@ export class PlotDirectorEngine {
         }
 
         const text = String(lastMsg.mes || '').trim();
+
+        // Check if main reply itself contains blockReason / proxy error / AI refusal!
+        const threat = scanTextForErrorOrRefusal(text, settings, { isMainReply: true });
+        if (threat) {
+            return { ok: false, reason: threat.message, errorInfo: threat };
+        }
+
         const minChars = Math.max(0, Number(settings.minMainReplyChars) || 0);
         if (text.length < minChars) {
             return { ok: false, reason: `正文过短（仅 ${text.length} 字，低于设定阈值 ${minChars} 字）` };
@@ -531,7 +617,7 @@ export class PlotDirectorEngine {
         if (settings.errorKeywords?.trim()) {
             try {
                 const errReg = new RegExp(settings.errorKeywords.trim(), 'i');
-                if (text.length < 250 && errReg.test(text)) {
+                if (text.length < 400 && errReg.test(text)) {
                     return { ok: false, reason: `正文疑似包含报错信息：${text.slice(0, 80)}` };
                 }
             } catch { /* ignore */ }

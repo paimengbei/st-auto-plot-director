@@ -1,11 +1,11 @@
 export const MODULE_NAME = 'st_auto_plot_director';
-export const PLUGIN_VERSION = '0.2.0';
+export const PLUGIN_VERSION = '0.3.0';
+export const SETTINGS_SCHEMA_VERSION = 3;
 export const STORAGE_TASK_KEY = 'apd_active_task_v1';
 export const STORAGE_PILL_POS_KEY = 'apd_pill_pos_v1';
 
 /**
  * Part 2: Built-in Plot Progression Prompt Templates (剧情推进提示词模板)
- * NOTE: These are strictly separated from Part 1 (Base/Style LLM Presets).
  */
 export const BUILTIN_PLOT_TEMPLATES = [
     {
@@ -88,37 +88,32 @@ export const BUILTIN_PLOT_TEMPLATES = [
 
 export function createDefaultSettings() {
     return {
+        settingsSchemaVersion: SETTINGS_SCHEMA_VERSION,
+
         // UI
         showFloatingPill: true,
         pillCompactMode: true,
         activeTab: 'task',
 
-        // ============================================================
         // PART 1: Base / Style LLM Preset (最高优先级，LLM 最先读取)
-        // mode: 'st_main' (实时调用酒馆主预设)
-        //     | 'imported' (使用独立导入的酒馆预设/文风预设)
-        //     | 'none' (不使用基础预设，仅用剧情推进模板)
-        // ============================================================
-        stylePresetMode: 'st_main',
+        stylePresetMode: 'st_main', // 'st_main' | 'imported' | 'none'
         activeStylePresetId: '',
-        importedStylePresets: [], // [{ id, name, sourceType, importedAt, entries: [{identifier, name, role, content, enabled}], params: {...} }]
-        useStylePresetParams: false, // 是否同步套用预设里的 temperature / top_p 等采样参数
-        styleExtraTopPrompt: '', // 可选：追加在 Part 1 最顶部的个人自定义文风/规则指令
+        importedStylePresets: [],
+        useStylePresetParams: false,
+        styleExtraTopPrompt: '',
 
-        // ============================================================
         // PART 2: Plot Progression Prompt Template (剧情推进提示词模板)
-        // ============================================================
         activePlotTemplateId: 'tpl_compact',
         customPlotTemplates: [],
 
-        // API Engine Mode: 'custom' (独立副 API) | 'main' (复用酒馆主连接)
+        // API Engine Mode: 'custom' | 'main'
         apiMode: 'custom',
         apiBaseUrl: 'https://api.openai.com/v1',
         apiKey: '',
         apiModel: 'gpt-4o-mini',
         apiTemperature: 0.75,
-        apiMaxTokens: 500,
-        apiTimeoutSec: 45,
+        apiMaxTokens: 6000, // v0.3.0: default 6000 output tokens (safe for thinking models like Gemini 2.5 / R1)
+        apiTimeoutSec: 60,
 
         // Context & Cleanup
         recentFloors: 4,
@@ -132,12 +127,20 @@ export function createDefaultSettings() {
         regenerateMethod: 'regenerate', // 'regenerate' | 'swipe'
         keepAwake: true,
 
+        // ============================================================
+        // v0.3.0 Pre-Send Firewall (防报错/拦截/AI拒答污染楼层)
+        // ============================================================
+        strictReplyTagGate: true,        // 严格校验 <player_reply> 标签契约，未闭合绝不发进聊天
+        enableRefusalScanner: true,      // 启用内置报错与 AI 拒答特征扫描
+        pauseImmediatelyOnRefusal: true, // 命中审核拦截/AI拒答时立即暂停报警，不浪费重试
+        customBlockKeywords: '',         // 用户自定义拦截正则（可选）
+
         // Retry & Health Check
         maxSubRetries: 3,
         maxMainRetries: 3,
         mainWatchdogSec: 180,
         minMainReplyChars: 30,
-        errorKeywords: 'error|failed to fetch|quota exceeded|rate limit|bad gateway|502|503|504',
+        errorKeywords: 'blockReason|PROHIBITED_CONTENT|Generative AI Prohibited|failed to fetch|quota exceeded|rate limit|bad gateway|502|503|504',
 
         // MVU Guard
         mvuMode: 'auto', // 'auto' | 'force' | 'off'
@@ -166,6 +169,9 @@ export function createEmptyTask() {
         directorNote: '',
         status: 'IDLE', // IDLE | RUNNING | PAUSED | ERROR_PAUSED | DONE
         lastError: '',
+        lastErrorCategory: '', // POLICY_BLOCK | AI_REFUSAL | PROXY_ERROR | FORMAT_VIOLATION | TRUNCATED | MAIN_ERROR
+        lastErrorSuggestion: '',
+        lastBlockedRawText: '',
         chatIdSnapshot: '',
         updatedAt: 0,
     };

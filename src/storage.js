@@ -1,6 +1,7 @@
 import {
     MODULE_NAME,
     PLUGIN_VERSION,
+    SETTINGS_SCHEMA_VERSION,
     STORAGE_TASK_KEY,
     STORAGE_PILL_POS_KEY,
     BUILTIN_PLOT_TEMPLATES,
@@ -38,7 +39,7 @@ export function loadSettings() {
 
     const merged = { ...defaults, ...stored };
 
-    // Smooth migration from v0.1.0 field names (customPresets -> customPlotTemplates)
+    // Migration from v0.1.0 -> v0.2.0
     if (!Array.isArray(merged.customPlotTemplates)) {
         merged.customPlotTemplates = [];
     }
@@ -53,6 +54,18 @@ export function loadSettings() {
             builtin_minimal_action: 'tpl_minimal_action',
         };
         merged.activePlotTemplateId = legacyMap[stored.activePresetId] || stored.activePresetId;
+    }
+
+    // Migration from v0.1/v0.2 -> v0.3.0: upgrade old default 500 maxTokens -> 6000
+    const prevSchema = Number(stored?.settingsSchemaVersion || 0);
+    if (prevSchema < SETTINGS_SCHEMA_VERSION) {
+        if (Number(merged.apiMaxTokens) <= 500) {
+            merged.apiMaxTokens = 6000;
+        }
+        if (merged.errorKeywords && !/blockReason/i.test(merged.errorKeywords)) {
+            merged.errorKeywords = 'blockReason|PROHIBITED_CONTENT|Generative AI Prohibited|' + merged.errorKeywords;
+        }
+        merged.settingsSchemaVersion = SETTINGS_SCHEMA_VERSION;
     }
 
     if (!Array.isArray(merged.importedStylePresets)) {
@@ -77,15 +90,10 @@ export function saveSettings(settings) {
     }
     try {
         localStorage.setItem(MODULE_NAME + '_settings', JSON.stringify(settings));
-    } catch {
-        // ignore storage quota issues
-    }
+    } catch { /* ignore */ }
 }
 
-// ============================================================
-// PART 1: Base / Style LLM Presets (最高优先级酒馆/文风预设)
-// ============================================================
-
+// PART 1: Base / Style LLM Presets
 export function getImportedStylePresets(settings) {
     return Array.isArray(settings.importedStylePresets) ? settings.importedStylePresets : [];
 }
@@ -106,8 +114,7 @@ export function importStylePresetFromFile(settings, fileText, fileName) {
         entries: parsed.entries,
         params: parsed.params || {},
     };
-    const list = [...getImportedStylePresets(settings), preset];
-    settings.importedStylePresets = list;
+    settings.importedStylePresets = [...getImportedStylePresets(settings), preset];
     settings.activeStylePresetId = preset.id;
     settings.stylePresetMode = 'imported';
     saveSettings(settings);
@@ -159,10 +166,7 @@ export function exportActiveStylePresetPayload(settings) {
     };
 }
 
-// ============================================================
-// PART 2: Plot Progression Templates (剧情推进提示词模板)
-// ============================================================
-
+// PART 2: Plot Progression Templates
 export function getAllPlotTemplates(settings) {
     return [...BUILTIN_PLOT_TEMPLATES, ...(settings.customPlotTemplates || [])];
 }
@@ -187,11 +191,9 @@ export function saveCustomPlotTemplate(settings, tplData) {
     };
 
     const idx = list.findIndex(p => p.id === clean.id);
-    if (idx >= 0) {
-        list[idx] = clean;
-    } else {
-        list.push(clean);
-    }
+    if (idx >= 0) list[idx] = clean;
+    else list.push(clean);
+
     settings.customPlotTemplates = list;
     settings.activePlotTemplateId = clean.id;
     saveSettings(settings);
@@ -228,18 +230,11 @@ export function importPlotTemplatesPayload(settings, jsonText) {
     const parsed = JSON.parse(jsonText);
     let incoming = [];
 
-    if (Array.isArray(parsed)) {
-        incoming = parsed;
-    } else if (Array.isArray(parsed?.templates)) {
-        incoming = parsed.templates;
-    } else if (Array.isArray(parsed?.presets)) {
-        // Backward compatible with v0.1.0 exported template files
-        incoming = parsed.presets;
-    } else if (parsed && typeof parsed === 'object' && typeof parsed.systemPrompt === 'string') {
-        incoming = [parsed];
-    } else {
-        throw new Error('JSON 格式不符合剧情推进模板规范（提示：如果要导入酒馆文风预设，请切到「🎨 预设」页导入）');
-    }
+    if (Array.isArray(parsed)) incoming = parsed;
+    else if (Array.isArray(parsed?.templates)) incoming = parsed.templates;
+    else if (Array.isArray(parsed?.presets)) incoming = parsed.presets;
+    else if (parsed && typeof parsed === 'object' && typeof parsed.systemPrompt === 'string') incoming = [parsed];
+    else throw new Error('JSON 格式不符合剧情推进模板规范（提示：如果要导入酒馆文风预设，请切到「🎨 预设」页导入）');
 
     let importedCount = 0;
     let lastId = settings.activePlotTemplateId;
@@ -255,26 +250,18 @@ export function importPlotTemplatesPayload(settings, jsonText) {
         importedCount++;
     }
 
-    if (importedCount === 0) {
-        throw new Error('未在文件中找到有效的剧情推进模板');
-    }
-
+    if (importedCount === 0) throw new Error('未在文件中找到有效的剧情推进模板');
     settings.activePlotTemplateId = lastId;
     saveSettings(settings);
     return importedCount;
 }
-
-// ============================================================
-// Task State & Pill Position Persistence
-// ============================================================
 
 export function loadTaskState() {
     const empty = createEmptyTask();
     try {
         const raw = localStorage.getItem(STORAGE_TASK_KEY);
         if (!raw) return empty;
-        const parsed = JSON.parse(raw);
-        return { ...empty, ...parsed };
+        return { ...empty, ...JSON.parse(raw) };
     } catch {
         return empty;
     }
@@ -282,10 +269,7 @@ export function loadTaskState() {
 
 export function saveTaskState(task) {
     try {
-        localStorage.setItem(STORAGE_TASK_KEY, JSON.stringify({
-            ...task,
-            updatedAt: Date.now(),
-        }));
+        localStorage.setItem(STORAGE_TASK_KEY, JSON.stringify({ ...task, updatedAt: Date.now() }));
     } catch { /* ignore */ }
 }
 
