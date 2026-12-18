@@ -1,15 +1,24 @@
+import { PLUGIN_VERSION } from './defaults.js';
 import {
-    getAllPresets,
-    getActivePreset,
+    getSTContext,
     saveSettings,
-    saveCustomPreset,
-    deleteCustomPreset,
-    exportPresetsPayload,
-    importPresetsPayload,
+    getImportedStylePresets,
+    getActiveImportedStylePreset,
+    importStylePresetFromFile,
+    createBlankStylePreset,
+    deleteImportedStylePreset,
+    exportActiveStylePresetPayload,
+    getAllPlotTemplates,
+    getActivePlotTemplate,
+    saveCustomPlotTemplate,
+    deleteCustomPlotTemplate,
+    exportPlotTemplatesPayload,
+    importPlotTemplatesPayload,
     loadPillPosition,
     savePillPosition,
 } from './storage.js';
-import { fetchAvailableModels, testSubApiConnection } from './api.js';
+import { readLiveSillyTavernMainPreset } from './presetParser.js';
+import { fetchAvailableModels, testSubApiConnection, buildDirectorPayload } from './api.js';
 import { alertManager } from './alertManager.js';
 
 function esc(str) {
@@ -40,7 +49,6 @@ export class DirectorUI {
         this.applyFloatingPillVisibility();
     }
 
-    // 1. Magic Wand Menu Entry (#extensionsMenu)
     _mountWandMenu() {
         const attach = () => {
             const menu = document.getElementById('extensionsMenu');
@@ -56,7 +64,6 @@ export class DirectorUI {
                 <span>自动剧情导演</span>
             `;
             item.addEventListener('click', () => {
-                // Close wand menu if open
                 menu.style.display = 'none';
                 this.openPanel();
             });
@@ -72,7 +79,6 @@ export class DirectorUI {
         }
     }
 
-    // 2. Extensions Settings Drawer Backup Card (#extensions_settings2)
     _mountExtensionsDrawerCard() {
         const attach = () => {
             const container = document.getElementById('extensions_settings2');
@@ -84,7 +90,7 @@ export class DirectorUI {
             block.className = 'inline-drawer';
             block.innerHTML = `
                 <div class="inline-drawer-toggle inline-drawer-header">
-                    <b>🎬 自动剧情导演 (v0.1.0)</b>
+                    <b>🎬 自动剧情导演 (v${PLUGIN_VERSION})</b>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
                 </div>
                 <div class="inline-drawer-content" style="padding:8px 4px;">
@@ -114,7 +120,6 @@ export class DirectorUI {
         }
     }
 
-    // 3. Ultra-compact draggable mobile-friendly Floating Capsule
     _mountFloatingPill() {
         if (document.getElementById('apd-floating-pill')) return;
         const pill = document.createElement('div');
@@ -128,16 +133,13 @@ export class DirectorUI {
         document.body.appendChild(pill);
         this.pillEl = pill;
 
-        // Restore saved position
         const saved = loadPillPosition();
         if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
             this._setPillPosition(saved.x, saved.y);
         } else {
-            // Default: right edge, upper-middle (safe for mobile keyboards & bottom input bar)
             this._setPillPosition(window.innerWidth - 138, Math.max(72, Math.floor(window.innerHeight * 0.22)));
         }
 
-        // Pointer drag + tap distinction
         let dragging = false;
         let moved = false;
         let startX = 0, startY = 0, origLeft = 0, origTop = 0;
@@ -159,9 +161,7 @@ export class DirectorUI {
             const dx = e.clientX - startX;
             const dy = e.clientY - startY;
             if (Math.abs(dx) > 5 || Math.abs(dy) > 5) moved = true;
-            if (moved) {
-                this._setPillPosition(origLeft + dx, origTop + dy);
-            }
+            if (moved) this._setPillPosition(origLeft + dx, origTop + dy);
         });
 
         const endDrag = (e) => {
@@ -169,7 +169,6 @@ export class DirectorUI {
             dragging = false;
             try { pill.releasePointerCapture?.(e.pointerId); } catch { /* ignore */ }
             if (moved) {
-                // Snap horizontally to nearest screen edge
                 const rect = pill.getBoundingClientRect();
                 const snapLeft = (rect.left + rect.width / 2) < window.innerWidth / 2
                     ? 8
@@ -184,7 +183,6 @@ export class DirectorUI {
         pill.addEventListener('pointerup', endDrag);
         pill.addEventListener('pointercancel', endDrag);
 
-        // Quick play/pause button inside pill
         pill.querySelector('.apd-pill-action').addEventListener('click', (e) => {
             e.stopPropagation();
             if (this.engine.isLoopActive) {
@@ -220,7 +218,6 @@ export class DirectorUI {
         }
     }
 
-    // 4. High-contrast Top Alert Banner (works in both Browser & TauriTavern)
     _mountAlertBanner() {
         if (document.getElementById('apd-alert-banner')) return;
         const banner = document.createElement('div');
@@ -269,7 +266,6 @@ export class DirectorUI {
         alertManager.stopTitleFlash();
     }
 
-    // 5. Main Control Panel Modal (4 mobile-first tabs)
     _mountModalPanel() {
         if (document.getElementById('apd-modal-overlay')) return;
         const overlay = document.createElement('div');
@@ -281,16 +277,18 @@ export class DirectorUI {
                     <div class="apd-title-group">
                         <span class="apd-logo">🎬</span>
                         <div>
-                            <div class="apd-title">自动剧情导演</div>
+                            <div class="apd-title">自动剧情导演 <span class="apd-ver">v${PLUGIN_VERSION}</span></div>
                             <div class="apd-subtitle" id="apd-header-status">待机 · 0/6 楼</div>
                         </div>
                     </div>
                     <button type="button" class="apd-icon-btn" id="apd-close-panel" title="关闭">✕</button>
                 </div>
 
+                <!-- 5 Mobile-Friendly Tabs: Separating Part 1 (Base Preset) & Part 2 (Plot Template) -->
                 <div class="apd-tabs">
                     <button type="button" class="apd-tab active" data-tab="task">🎬 任务</button>
-                    <button type="button" class="apd-tab" data-tab="preset">📝 预设</button>
+                    <button type="button" class="apd-tab" data-tab="style">🎨 预设</button>
+                    <button type="button" class="apd-tab" data-tab="plot">🧭 推进</button>
                     <button type="button" class="apd-tab" data-tab="api">🔌 API</button>
                     <button type="button" class="apd-tab" data-tab="guard">🛡️ 守护</button>
                 </div>
@@ -306,6 +304,7 @@ export class DirectorUI {
                             <div class="apd-progress-bar">
                                 <div id="apd-progress-fill" class="apd-progress-fill" style="width:0%"></div>
                             </div>
+                            <div id="apd-active-combo" class="apd-combo-bar"></div>
                             <div id="apd-error-box" class="apd-error-box apd-hidden"></div>
                         </div>
 
@@ -315,7 +314,7 @@ export class DirectorUI {
                         </div>
 
                         <div class="apd-field">
-                            <label>最高优先级临时要求 <span class="apd-hint">（可选，不改预设临时生效）</span></label>
+                            <label>最高优先级临时要求 <span class="apd-hint">（可选，临时加戏不改预设）</span></label>
                             <input type="text" id="apd-extra-req" placeholder="例如：这几楼玩家表现得稍微傲娇一点，不要主动道歉" />
                         </div>
 
@@ -326,7 +325,7 @@ export class DirectorUI {
                             </div>
                             <div class="apd-field">
                                 <label>发送前防翻车倒计时(秒)</label>
-                                <input type="number" id="apd-countdown-sec" min="0" max="30" value="0" title="0=全自动直接发；5=填入输入框倒计时5秒供确认" />
+                                <input type="number" id="apd-countdown-sec" min="0" max="30" value="0" />
                             </div>
                         </div>
 
@@ -342,33 +341,121 @@ export class DirectorUI {
                         </details>
 
                         <details class="apd-details">
+                            <summary>👁️ 预览实际发给 LLM 的完整分层顺序</summary>
+                            <div style="margin-bottom:6px;">
+                                <button type="button" class="apd-btn" id="apd-btn-preview-prompt">刷新分层预览</button>
+                            </div>
+                            <pre id="apd-prompt-preview-box" class="apd-preview-pre">点击上方按钮可查看：[第一层 酒馆/文风预设] → [第二层 剧情推进模板] → [第三层 大纲与最近对话] 的真实拼接顺序。</pre>
+                        </details>
+
+                        <details class="apd-details">
                             <summary>📜 实时运行日志</summary>
                             <div id="apd-log-box" class="apd-log-box"></div>
                         </details>
                     </div>
 
-                    <!-- TAB 2: PRESETS -->
-                    <div class="apd-tab-pane" data-pane="preset">
+                    <!-- TAB 2: PART 1 - BASE / STYLE LLM PRESET (最高优先级，LLM 最先读取) -->
+                    <div class="apd-tab-pane" data-pane="style">
+                        <div class="apd-layer-banner">
+                            <strong>🥇 第一层：基础 / 文风预设（最高优先级）</strong>
+                            <div>放在发给代写 LLM 的最开头，控制文风、破限、人称与底层行为；与「🧭 推进」里的剧情模板完全分离。</div>
+                        </div>
+
                         <div class="apd-field">
-                            <label>当前选用预设</label>
+                            <label>基础预设来源</label>
+                            <select id="apd-style-mode">
+                                <option value="st_main">直接调用酒馆当前主预设（自动读取主预设启用条目）</option>
+                                <option value="imported">使用独立导入的酒馆预设 / 文风预设（不干扰正文）</option>
+                                <option value="none">不使用基础预设（仅发送「🧭 推进」提示词模板）</option>
+                            </select>
+                        </div>
+
+                        <!-- Mode A: Live ST Main Preset -->
+                        <div id="apd-style-stmain-box" class="apd-subcard">
+                            <div class="apd-inline-row" style="justify-content:space-between;margin-bottom:6px;">
+                                <strong style="font-size:12.5px;">📡 酒馆主预设实时读取状态</strong>
+                                <button type="button" class="apd-btn" id="apd-refresh-stmain">🔄 重新读取</button>
+                            </div>
+                            <div id="apd-stmain-summary" class="apd-hint-box" style="margin-top:0;"></div>
+                            <details class="apd-details">
+                                <summary>查看已读取的主预设条目列表</summary>
+                                <div id="apd-stmain-entries" class="apd-entry-list"></div>
+                            </details>
+                        </div>
+
+                        <!-- Mode B: Imported External ST Preset / Custom Style Preset -->
+                        <div id="apd-style-imported-box" class="apd-subcard">
+                            <div class="apd-field">
+                                <label>当前选用的独立预设槽位</label>
+                                <div class="apd-inline-row">
+                                    <select id="apd-style-select" class="apd-flex-1"></select>
+                                    <button type="button" class="apd-btn" id="apd-style-delete" title="删除此预设">🗑</button>
+                                </div>
+                            </div>
+
+                            <div class="apd-btn-row">
+                                <button type="button" class="apd-btn apd-btn-primary" id="apd-style-import-btn">📥 导入酒馆预设(.json/.txt)</button>
+                                <button type="button" class="apd-btn" id="apd-style-new-btn">➕ 手动新建</button>
+                                <button type="button" class="apd-btn" id="apd-style-export-btn">📤 导出</button>
+                                <input type="file" id="apd-style-file" accept=".json,.txt,.md,application/json,text/plain" style="display:none" />
+                            </div>
+                            <div class="apd-hint" style="margin-bottom:8px;">
+                                支持直接导入 SillyTavern 导出的对话补全预设 JSON（自动按 prompt_order 解析启用条目并跳过聊天历史占位符），也支持纯文本 .txt/.md。
+                            </div>
+
+                            <div id="apd-style-editor-area" class="apd-hidden">
+                                <div class="apd-field">
+                                    <label>预设名称</label>
+                                    <input type="text" id="apd-style-name-input" />
+                                </div>
+                                <div class="apd-field">
+                                    <label>预设条目开关与内容 <span class="apd-hint">（可单独勾选/取消某条，例如关掉不需要的状态栏条目）</span></label>
+                                    <div id="apd-style-entries-box" class="apd-entry-list"></div>
+                                </div>
+                                <div class="apd-btn-row">
+                                    <button type="button" class="apd-btn" id="apd-style-add-entry">➕ 新增一条提示词</button>
+                                    <button type="button" class="apd-btn apd-btn-primary" id="apd-style-save-changes">💾 保存条目修改</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <hr class="apd-hr" />
+                        <div class="apd-check-row">
+                            <label><input type="checkbox" id="apd-use-style-params" /> 若基础预设含温度/Top_P等采样参数，优先套用到副 API</label>
+                        </div>
+                        <div class="apd-field">
+                            <label>最顶部额外文风/规则指令 <span class="apd-hint">（可选，放在第一层最前面，任何模式都生效）</span></label>
+                            <textarea id="apd-style-extra-top" rows="2" placeholder="例如：始终用第一人称“我”描写，文风偏日系轻小说，禁止使用翻译腔。"></textarea>
+                        </div>
+                    </div>
+
+                    <!-- TAB 3: PART 2 - PLOT PROGRESSION PROMPT TEMPLATE (剧情推进提示词模板) -->
+                    <div class="apd-tab-pane" data-pane="plot">
+                        <div class="apd-layer-banner">
+                            <strong>🥈 第二层：剧情推进提示词模板</strong>
+                            <div>排在第一层基础预设之后，专门负责指挥 AI 如何按大纲、楼层阶段和导演笔记推进剧情。</div>
+                        </div>
+
+                        <div class="apd-field">
+                            <label>当前剧情推进模板</label>
                             <div class="apd-inline-row">
-                                <select id="apd-preset-select" class="apd-flex-1"></select>
-                                <button type="button" class="apd-btn" id="apd-preset-delete" title="删除自定义预设">🗑</button>
+                                <select id="apd-plot-select" class="apd-flex-1"></select>
+                                <button type="button" class="apd-btn" id="apd-plot-delete" title="删除自定义模板">🗑</button>
                             </div>
                         </div>
 
                         <div class="apd-field">
-                            <label>预设名称 <span class="apd-hint">（修改内置预设点“另存为新槽位”）</span></label>
-                            <input type="text" id="apd-preset-name" placeholder="输入预设名" />
+                            <label>模板名称 <span class="apd-hint">（修改内置模板点“保存/另存槽位”）</span></label>
+                            <input type="text" id="apd-plot-name" placeholder="输入模板名" />
                         </div>
 
                         <div class="apd-field">
-                            <label>系统提示词（仅用于代写玩家回复，不影响正文主预设）</label>
-                            <textarea id="apd-preset-sys" rows="6"></textarea>
+                            <label>推进任务指令（专注剧情推进逻辑）</label>
+                            <textarea id="apd-plot-sys" rows="6"></textarea>
                         </div>
 
                         <details class="apd-details">
-                            <summary>⏱️ 分阶段动态节奏提示词（铺垫 / 推进 / 收尾）</summary>
+                            <summary>⏱️ 分阶段动态节奏指令（铺垫 / 推进 / 收尾）</summary>
                             <div class="apd-field">
                                 <label>前段（铺垫引入）</label>
                                 <input type="text" id="apd-pacing-intro" />
@@ -384,15 +471,15 @@ export class DirectorUI {
                         </details>
 
                         <div class="apd-check-row">
-                            <label><input type="checkbox" id="apd-use-note" /> 启用滚雪球“导演进度笔记”（强烈推荐）</label>
+                            <label><input type="checkbox" id="apd-use-note" /> 启用滚雪球“导演进度笔记”（防短上下文失忆，强烈推荐）</label>
                             <label><input type="checkbox" id="apd-early-done" /> 允许 [PLOT_DONE] 剧情圆满时提前停机</label>
                         </div>
 
                         <div class="apd-btn-row">
-                            <button type="button" class="apd-btn apd-btn-primary" id="apd-preset-save">💾 保存/另存槽位</button>
-                            <button type="button" class="apd-btn" id="apd-preset-import">📥 导入JSON</button>
-                            <button type="button" class="apd-btn" id="apd-preset-export">📤 导出JSON</button>
-                            <input type="file" id="apd-preset-file" accept=".json,application/json" style="display:none" />
+                            <button type="button" class="apd-btn apd-btn-primary" id="apd-plot-save">💾 保存/另存槽位</button>
+                            <button type="button" class="apd-btn" id="apd-plot-import">📥 导入模板JSON</button>
+                            <button type="button" class="apd-btn" id="apd-plot-export">📤 导出模板JSON</button>
+                            <input type="file" id="apd-plot-file" accept=".json,application/json" style="display:none" />
                         </div>
 
                         <hr class="apd-hr" />
@@ -413,13 +500,13 @@ export class DirectorUI {
                         </div>
                     </div>
 
-                    <!-- TAB 3: API -->
+                    <!-- TAB 4: API -->
                     <div class="apd-tab-pane" data-pane="api">
                         <div class="apd-field">
                             <label>代写引擎来源</label>
                             <select id="apd-api-mode">
-                                <option value="custom">独立副 API（OpenAI 兼容，省钱不干扰主预设）</option>
-                                <option value="main">复用酒馆主预设 / 主连接（generateRaw，免配置）</option>
+                                <option value="custom">独立副 API（OpenAI 兼容，便宜模型即可胜任）</option>
+                                <option value="main">复用酒馆主连接（generateRaw，免填密钥）</option>
                             </select>
                         </div>
 
@@ -462,7 +549,7 @@ export class DirectorUI {
                         <div id="apd-api-test-result" class="apd-hint-box apd-hidden"></div>
                     </div>
 
-                    <!-- TAB 4: GUARD (MVU + RETRY + ALERTS) -->
+                    <!-- TAB 5: GUARD -->
                     <div class="apd-tab-pane" data-pane="guard">
                         <div class="apd-section-title">🔁 双向重试与正文体检</div>
                         <div class="apd-row-2">
@@ -564,14 +651,15 @@ export class DirectorUI {
 
         this._bindPanelEvents();
         this._syncSettingsInputs();
-        this._renderPresetList();
+        this._renderStylePresetSection();
+        this._renderPlotTemplateList();
+        this._renderActiveComboBar();
     }
 
     _bindPanelEvents() {
         const el = this.modalEl;
         const $ = (sel) => el.querySelector(sel);
 
-        // Close modal
         $('#apd-close-panel').addEventListener('click', () => this.closePanel());
         el.addEventListener('click', (e) => {
             if (e.target === el) this.closePanel();
@@ -585,24 +673,20 @@ export class DirectorUI {
                 saveSettings(this.settings);
                 el.querySelectorAll('.apd-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
                 el.querySelectorAll('.apd-tab-pane').forEach(p => p.classList.toggle('active', p.dataset.pane === tab));
+                if (tab === 'style') this._renderStylePresetSection();
+                if (tab === 'task') this._renderActiveComboBar();
             });
         });
 
-        // Task tab bindings
-        $('#apd-outline').addEventListener('input', (e) => {
-            this.engine.updateTaskFields({ outline: e.target.value });
-        });
-        $('#apd-extra-req').addEventListener('input', (e) => {
-            this.engine.updateTaskFields({ extraRequirement: e.target.value });
-        });
+        // Task tab
+        $('#apd-outline').addEventListener('input', (e) => this.engine.updateTaskFields({ outline: e.target.value }));
+        $('#apd-extra-req').addEventListener('input', (e) => this.engine.updateTaskFields({ extraRequirement: e.target.value }));
         $('#apd-target-floors').addEventListener('change', (e) => {
             const val = Math.max(1, Math.min(100, parseInt(e.target.value, 10) || 6));
             e.target.value = val;
             this.engine.updateTaskFields({ targetFloors: val });
         });
-        $('#apd-director-note').addEventListener('input', (e) => {
-            this.engine.updateTaskFields({ directorNote: e.target.value });
-        });
+        $('#apd-director-note').addEventListener('input', (e) => this.engine.updateTaskFields({ directorNote: e.target.value }));
 
         $('#apd-btn-start').addEventListener('click', () => {
             this.hideBanner();
@@ -611,7 +695,29 @@ export class DirectorUI {
         $('#apd-btn-pause').addEventListener('click', () => this.engine.pause());
         $('#apd-btn-reset').addEventListener('click', () => this.engine.resetTask());
 
-        // Settings direct bindings helper
+        $('#apd-btn-preview-prompt').addEventListener('click', () => {
+            const payload = buildDirectorPayload(this.settings, this.engine.task);
+            const lines = [];
+            lines.push(`=== 【第一层：基础/文风预设（最优先读取）】来源：${payload.part1.label} ===`);
+            if (payload.part1.messages.length === 0) {
+                lines.push('（无条目）');
+            } else {
+                payload.part1.messages.forEach((m, i) => {
+                    const snippet = m.content.length > 160 ? m.content.slice(0, 160) + '...' : m.content;
+                    lines.push(`${i + 1}. [${m.role}] (${m._source || '基础预设'}) (${m.content.length}字)\n   ${snippet}`);
+                });
+            }
+            lines.push('');
+            lines.push(`=== 【第二层：剧情推进提示词模板】模板：${payload.template.name} ===`);
+            const tplMsg = payload.messages[payload.messages.length - 2];
+            lines.push(`[${tplMsg.role}] (${tplMsg.content.length}字)\n${tplMsg.content.slice(0, 320)}${tplMsg.content.length > 320 ? '...' : ''}`);
+            lines.push('');
+            lines.push('=== 【第三层：本次剧情大纲、进度与最近对话】 ===');
+            const userMsg = payload.messages[payload.messages.length - 1];
+            lines.push(`[${userMsg.role}] (${userMsg.content.length}字)\n${userMsg.content.slice(0, 420)}${userMsg.content.length > 420 ? '...' : ''}`);
+            $('#apd-prompt-preview-box').textContent = lines.join('\n');
+        });
+
         const bindSetting = (selector, key, parser = (v) => v, onAfter = null) => {
             const input = $(selector);
             if (!input) return;
@@ -621,8 +727,179 @@ export class DirectorUI {
                 this.settings[key] = parser(raw);
                 saveSettings(this.settings);
                 onAfter?.(this.settings[key]);
+                this._renderActiveComboBar();
             });
         };
+
+        // ============================================================
+        // TAB 2: Part 1 Base / Style Preset Events
+        // ============================================================
+        bindSetting('#apd-style-mode', 'stylePresetMode', String, () => this._renderStylePresetSection());
+        bindSetting('#apd-use-style-params', 'useStylePresetParams', Boolean);
+        bindSetting('#apd-style-extra-top', 'styleExtraTopPrompt', String);
+
+        $('#apd-refresh-stmain').addEventListener('click', () => this._renderLiveSTMainPreview());
+
+        $('#apd-style-select').addEventListener('change', (e) => {
+            this.settings.activeStylePresetId = e.target.value;
+            saveSettings(this.settings);
+            this._renderImportedStyleEditor();
+            this._renderActiveComboBar();
+        });
+
+        $('#apd-style-import-btn').addEventListener('click', () => {
+            $('#apd-style-file').value = '';
+            $('#apd-style-file').click();
+        });
+
+        $('#apd-style-file').addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            try {
+                const text = await file.text();
+                const imported = importStylePresetFromFile(this.settings, text, file.name);
+                this._syncSettingsInputs();
+                this._renderStylePresetSection();
+                this._renderActiveComboBar();
+                this.engine.log(`已导入第一层基础预设：「${imported.name}」（共 ${imported.entries.length} 条）。`);
+                alert(`导入成功：「${imported.name}」，共解析 ${imported.entries.length} 条有效提示词！`);
+            } catch (err) {
+                alert(`导入预设失败：${err?.message || err}`);
+            }
+        });
+
+        $('#apd-style-new-btn').addEventListener('click', () => {
+            const name = prompt('请输入新建基础/文风预设的名称：', '我的文风预设');
+            if (name === null) return;
+            createBlankStylePreset(this.settings, name);
+            this._syncSettingsInputs();
+            this._renderStylePresetSection();
+            this._renderActiveComboBar();
+        });
+
+        $('#apd-style-delete').addEventListener('click', () => {
+            const active = getActiveImportedStylePreset(this.settings);
+            if (!active) return;
+            if (!confirm(`确定删除独立基础预设「${active.name}」吗？`)) return;
+            deleteImportedStylePreset(this.settings, active.id);
+            this._renderStylePresetSection();
+            this._renderActiveComboBar();
+        });
+
+        $('#apd-style-export-btn').addEventListener('click', () => {
+            try {
+                const payload = exportActiveStylePresetPayload(this.settings);
+                const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `apd-style-preset-${payload.name.replace(/[^\w\u4e00-\u9fa5-]+/g, '_')}.json`;
+                a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } catch (err) {
+                alert(err?.message || err);
+            }
+        });
+
+        $('#apd-style-add-entry').addEventListener('click', () => {
+            const active = getActiveImportedStylePreset(this.settings);
+            if (!active) return;
+            this._collectStyleEntriesFromDOM(active);
+            active.entries.push({
+                identifier: 'custom_' + Date.now(),
+                name: `新增规则 ${active.entries.length + 1}`,
+                role: 'system',
+                content: '',
+                enabled: true,
+            });
+            saveSettings(this.settings);
+            this._renderImportedStyleEditor();
+        });
+
+        $('#apd-style-save-changes').addEventListener('click', () => {
+            const active = getActiveImportedStylePreset(this.settings);
+            if (!active) return;
+            active.name = $('#apd-style-name-input').value.trim() || active.name;
+            this._collectStyleEntriesFromDOM(active);
+            saveSettings(this.settings);
+            this._renderStylePresetSection();
+            this._renderActiveComboBar();
+            this.engine.log(`已保存基础预设「${active.name}」的条目修改。`);
+            alert(`已保存基础预设：「${active.name}」`);
+        });
+
+        // ============================================================
+        // TAB 3: Part 2 Plot Progression Template Events
+        // ============================================================
+        $('#apd-plot-select').addEventListener('change', (e) => {
+            this.settings.activePlotTemplateId = e.target.value;
+            saveSettings(this.settings);
+            this._fillPlotTemplateEditor();
+            this._renderActiveComboBar();
+        });
+
+        $('#apd-plot-save').addEventListener('click', () => {
+            const active = getActivePlotTemplate(this.settings);
+            const nameInput = $('#apd-plot-name').value.trim();
+            const isEditingBuiltin = !!active.builtin;
+            const saved = saveCustomPlotTemplate(this.settings, {
+                id: isEditingBuiltin ? null : active.id,
+                name: nameInput || (isEditingBuiltin ? `${active.name}（自定义）` : active.name),
+                systemPrompt: $('#apd-plot-sys').value,
+                pacingIntro: $('#apd-pacing-intro').value,
+                pacingMid: $('#apd-pacing-mid').value,
+                pacingOutro: $('#apd-pacing-outro').value,
+                useDirectorNote: $('#apd-use-note').checked,
+                enableEarlyDone: $('#apd-early-done').checked,
+            });
+            this._renderPlotTemplateList();
+            this._renderActiveComboBar();
+            this.engine.log(`已保存剧情推进模板：「${saved.name}」`);
+            alert(`已保存推进模板：「${saved.name}」`);
+        });
+
+        $('#apd-plot-delete').addEventListener('click', () => {
+            const active = getActivePlotTemplate(this.settings);
+            if (active.builtin) {
+                alert('内置推进模板不可删除，可修改后点“保存/另存槽位”保存副本。');
+                return;
+            }
+            if (!confirm(`确定删除自定义推进模板「${active.name}」吗？`)) return;
+            deleteCustomPlotTemplate(this.settings, active.id);
+            this._renderPlotTemplateList();
+            this._renderActiveComboBar();
+        });
+
+        $('#apd-plot-export').addEventListener('click', () => {
+            const payload = exportPlotTemplatesPayload(this.settings, true);
+            const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            const active = getActivePlotTemplate(this.settings);
+            a.href = url;
+            a.download = `apd-plot-template-${active.name.replace(/[^\w\u4e00-\u9fa5-]+/g, '_')}.json`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
+
+        $('#apd-plot-import').addEventListener('click', () => {
+            $('#apd-plot-file').value = '';
+            $('#apd-plot-file').click();
+        });
+
+        $('#apd-plot-file').addEventListener('change', async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            try {
+                const text = await file.text();
+                const count = importPlotTemplatesPayload(this.settings, text);
+                this._renderPlotTemplateList();
+                this._renderActiveComboBar();
+                alert(`成功导入 ${count} 套剧情推进模板！`);
+            } catch (err) {
+                alert(`导入失败：${err?.message || err}`);
+            }
+        });
 
         bindSetting('#apd-countdown-sec', 'preSendCountdownSec', v => Math.max(0, Math.min(30, parseInt(v, 10) || 0)));
         bindSetting('#apd-recent-floors', 'recentFloors', v => Math.max(1, Math.min(20, parseInt(v, 10) || 4)));
@@ -631,7 +908,9 @@ export class DirectorUI {
         bindSetting('#apd-include-persona', 'includeUserPersona', Boolean);
         bindSetting('#apd-strip-think', 'stripThinkTags', Boolean);
 
-        // API tab bindings
+        // ============================================================
+        // TAB 4: API Events
+        // ============================================================
         bindSetting('#apd-api-mode', 'apiMode', String, () => this._toggleApiModeBox());
         bindSetting('#apd-api-url', 'apiBaseUrl', String);
         bindSetting('#apd-api-key', 'apiKey', String);
@@ -665,6 +944,7 @@ export class DirectorUI {
             this.settings.apiModel = e.target.value;
             $('#apd-api-model').value = e.target.value;
             saveSettings(this.settings);
+            this._renderActiveComboBar();
         });
 
         $('#apd-test-api').addEventListener('click', async () => {
@@ -679,74 +959,9 @@ export class DirectorUI {
             }
         });
 
-        // Preset tab bindings
-        $('#apd-preset-select').addEventListener('change', (e) => {
-            this.settings.activePresetId = e.target.value;
-            saveSettings(this.settings);
-            this._fillPresetEditor();
-        });
-
-        $('#apd-preset-save').addEventListener('click', () => {
-            const active = getActivePreset(this.settings);
-            const nameInput = $('#apd-preset-name').value.trim();
-            const isEditingBuiltin = !!active.builtin;
-            const saved = saveCustomPreset(this.settings, {
-                id: isEditingBuiltin ? null : active.id,
-                name: nameInput || (isEditingBuiltin ? `${active.name}（自定义）` : active.name),
-                systemPrompt: $('#apd-preset-sys').value,
-                pacingIntro: $('#apd-pacing-intro').value,
-                pacingMid: $('#apd-pacing-mid').value,
-                pacingOutro: $('#apd-pacing-outro').value,
-                useDirectorNote: $('#apd-use-note').checked,
-                enableEarlyDone: $('#apd-early-done').checked,
-            });
-            this._renderPresetList();
-            this.engine.log(`已保存自定义预设槽位：「${saved.name}」`);
-            alert(`已保存预设：「${saved.name}」`);
-        });
-
-        $('#apd-preset-delete').addEventListener('click', () => {
-            const active = getActivePreset(this.settings);
-            if (active.builtin) {
-                alert('内置预设不可删除，您可以修改后点击“保存/另存槽位”创建自己的副本。');
-                return;
-            }
-            if (!confirm(`确定删除自定义预设「${active.name}」吗？`)) return;
-            deleteCustomPreset(this.settings, active.id);
-            this._renderPresetList();
-        });
-
-        $('#apd-preset-export').addEventListener('click', () => {
-            const payload = exportPresetsPayload(this.settings, true);
-            const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            const active = getActivePreset(this.settings);
-            a.href = url;
-            a.download = `apd-preset-${active.name.replace(/[^\w\u4e00-\u9fa5-]+/g, '_')}.json`;
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-        });
-
-        $('#apd-preset-import').addEventListener('click', () => {
-            $('#apd-preset-file').value = '';
-            $('#apd-preset-file').click();
-        });
-
-        $('#apd-preset-file').addEventListener('change', async (e) => {
-            const file = e.target.files?.[0];
-            if (!file) return;
-            try {
-                const text = await file.text();
-                const count = importPresetsPayload(this.settings, text);
-                this._renderPresetList();
-                alert(`成功导入 ${count} 套预设！`);
-            } catch (err) {
-                alert(`导入失败：${err?.message || err}`);
-            }
-        });
-
-        // Guard tab bindings
+        // ============================================================
+        // TAB 5: Guard Events
+        // ============================================================
         bindSetting('#apd-sub-retries', 'maxSubRetries', v => Math.max(0, Math.min(10, parseInt(v, 10) || 0)));
         bindSetting('#apd-main-retries', 'maxMainRetries', v => Math.max(0, Math.min(10, parseInt(v, 10) || 0)));
         bindSetting('#apd-main-watchdog', 'mainWatchdogSec', v => Math.max(20, Math.min(600, parseInt(v, 10) || 180)));
@@ -784,6 +999,10 @@ export class DirectorUI {
         if (!el) return;
         const $ = (sel) => el.querySelector(sel);
         const s = this.settings;
+
+        $('#apd-style-mode').value = s.stylePresetMode || 'st_main';
+        $('#apd-use-style-params').checked = !!s.useStylePresetParams;
+        $('#apd-style-extra-top').value = s.styleExtraTopPrompt || '';
 
         $('#apd-countdown-sec').value = s.preSendCountdownSec;
         $('#apd-recent-floors').value = s.recentFloors;
@@ -826,29 +1045,160 @@ export class DirectorUI {
 
     _toggleApiModeBox() {
         const box = this.modalEl?.querySelector('#apd-custom-api-box');
-        if (box) {
-            box.style.display = this.settings.apiMode === 'custom' ? 'block' : 'none';
+        if (box) box.style.display = this.settings.apiMode === 'custom' ? 'block' : 'none';
+    }
+
+    _renderActiveComboBar() {
+        const bar = this.modalEl?.querySelector('#apd-active-combo');
+        if (!bar) return;
+
+        let part1Text = '不使用基础预设';
+        if (this.settings.stylePresetMode === 'st_main') {
+            const live = readLiveSillyTavernMainPreset(getSTContext());
+            part1Text = `酒馆主预设(${live.presetName})`;
+        } else if (this.settings.stylePresetMode === 'imported') {
+            const active = getActiveImportedStylePreset(this.settings);
+            part1Text = active ? `独立预设(${active.name})` : '独立预设(未导入)';
+        }
+
+        const tpl = getActivePlotTemplate(this.settings);
+        const engineText = this.settings.apiMode === 'main'
+            ? '酒馆主连接'
+            : `副API(${this.settings.apiModel || '未填模型'})`;
+
+        bar.innerHTML = `
+            <span>🎨 <b>预设：</b>${esc(part1Text)}</span>
+            <span>🧭 <b>推进：</b>${esc(tpl.name)}</span>
+            <span>🔌 <b>引擎：</b>${esc(engineText)}</span>
+        `;
+    }
+
+    _renderStylePresetSection() {
+        const el = this.modalEl;
+        if (!el) return;
+        const mode = this.settings.stylePresetMode || 'st_main';
+        el.querySelector('#apd-style-stmain-box').style.display = mode === 'st_main' ? 'block' : 'none';
+        el.querySelector('#apd-style-imported-box').style.display = mode === 'imported' ? 'block' : 'none';
+
+        if (mode === 'st_main') {
+            this._renderLiveSTMainPreview();
+        } else if (mode === 'imported') {
+            const select = el.querySelector('#apd-style-select');
+            const list = getImportedStylePresets(this.settings);
+            if (!list.length) {
+                select.innerHTML = '<option value="">（尚未导入任何独立酒馆/文风预设）</option>';
+            } else {
+                select.innerHTML = list.map(p => {
+                    const enabledCount = (p.entries || []).filter(e => e.enabled !== false).length;
+                    return `<option value="${esc(p.id)}">${esc(p.name)} (${enabledCount}/${(p.entries || []).length}条)</option>`;
+                }).join('');
+                const active = getActiveImportedStylePreset(this.settings);
+                if (active) select.value = active.id;
+            }
+            this._renderImportedStyleEditor();
         }
     }
 
-    _renderPresetList() {
-        const select = this.modalEl?.querySelector('#apd-preset-select');
+    _renderLiveSTMainPreview() {
+        const el = this.modalEl;
+        if (!el) return;
+        const live = readLiveSillyTavernMainPreset(getSTContext());
+        const sumEl = el.querySelector('#apd-stmain-summary');
+        const listEl = el.querySelector('#apd-stmain-entries');
+
+        sumEl.textContent = (live.ok ? '✅ ' : '⚠ ') + live.note;
+        if (!live.entries.length) {
+            listEl.innerHTML = '<div class="apd-hint">暂无可用条目</div>';
+            return;
+        }
+        listEl.innerHTML = live.entries.map((entry, idx) => `
+            <div class="apd-entry-card">
+                <div class="apd-entry-head">
+                    <span>#${idx + 1} [${esc(entry.role)}] <b>${esc(entry.name)}</b></span>
+                    <span class="apd-hint">${entry.content.length} 字</span>
+                </div>
+                <div class="apd-entry-preview">${esc(entry.content.slice(0, 140))}${entry.content.length > 140 ? '...' : ''}</div>
+            </div>
+        `).join('');
+    }
+
+    _renderImportedStyleEditor() {
+        const el = this.modalEl;
+        if (!el) return;
+        const area = el.querySelector('#apd-style-editor-area');
+        const active = getActiveImportedStylePreset(this.settings);
+        if (!active) {
+            area.classList.add('apd-hidden');
+            return;
+        }
+        area.classList.remove('apd-hidden');
+        el.querySelector('#apd-style-name-input').value = active.name || '';
+
+        const box = el.querySelector('#apd-style-entries-box');
+        box.innerHTML = (active.entries || []).map((entry, idx) => `
+            <div class="apd-entry-card" data-entry-idx="${idx}">
+                <div class="apd-entry-head">
+                    <label class="apd-entry-toggle">
+                        <input type="checkbox" class="apd-entry-enabled" ${entry.enabled !== false ? 'checked' : ''} />
+                        <input type="text" class="apd-entry-name" value="${esc(entry.name)}" />
+                    </label>
+                    <select class="apd-entry-role">
+                        <option value="system" ${entry.role === 'system' ? 'selected' : ''}>system</option>
+                        <option value="user" ${entry.role === 'user' ? 'selected' : ''}>user</option>
+                        <option value="assistant" ${entry.role === 'assistant' ? 'selected' : ''}>assistant</option>
+                    </select>
+                    <button type="button" class="apd-icon-btn apd-entry-del" title="删除此条">✕</button>
+                </div>
+                <textarea class="apd-entry-content" rows="2">${esc(entry.content)}</textarea>
+            </div>
+        `).join('');
+
+        box.querySelectorAll('.apd-entry-del').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const card = btn.closest('.apd-entry-card');
+                const idx = Number(card.dataset.entryIdx);
+                this._collectStyleEntriesFromDOM(active);
+                active.entries.splice(idx, 1);
+                saveSettings(this.settings);
+                this._renderImportedStyleEditor();
+            });
+        });
+    }
+
+    _collectStyleEntriesFromDOM(activePreset) {
+        const cards = this.modalEl?.querySelectorAll('#apd-style-entries-box .apd-entry-card') || [];
+        const updated = [];
+        cards.forEach((card, idx) => {
+            const old = activePreset.entries[idx] || {};
+            updated.push({
+                identifier: old.identifier || `entry_${idx}`,
+                name: card.querySelector('.apd-entry-name')?.value?.trim() || `条目 ${idx + 1}`,
+                role: card.querySelector('.apd-entry-role')?.value || 'system',
+                content: card.querySelector('.apd-entry-content')?.value || '',
+                enabled: !!card.querySelector('.apd-entry-enabled')?.checked,
+            });
+        });
+        activePreset.entries = updated;
+    }
+
+    _renderPlotTemplateList() {
+        const select = this.modalEl?.querySelector('#apd-plot-select');
         if (!select) return;
-        const all = getAllPresets(this.settings);
+        const all = getAllPlotTemplates(this.settings);
         select.innerHTML = all.map(p => {
             const tag = p.builtin ? '[内置] ' : '[自定] ';
             return `<option value="${esc(p.id)}">${esc(tag + p.name)}</option>`;
         }).join('');
-        select.value = getActivePreset(this.settings).id;
-        this._fillPresetEditor();
+        select.value = getActivePlotTemplate(this.settings).id;
+        this._fillPlotTemplateEditor();
     }
 
-    _fillPresetEditor() {
+    _fillPlotTemplateEditor() {
         const el = this.modalEl;
         if (!el) return;
-        const p = getActivePreset(this.settings);
-        el.querySelector('#apd-preset-name').value = p.name || '';
-        el.querySelector('#apd-preset-sys').value = p.systemPrompt || '';
+        const p = getActivePlotTemplate(this.settings);
+        el.querySelector('#apd-plot-name').value = p.name || '';
+        el.querySelector('#apd-plot-sys').value = p.systemPrompt || '';
         el.querySelector('#apd-pacing-intro').value = p.pacingIntro || '';
         el.querySelector('#apd-pacing-mid').value = p.pacingMid || '';
         el.querySelector('#apd-pacing-outro').value = p.pacingOutro || '';
@@ -863,7 +1213,6 @@ export class DirectorUI {
             ? Math.min(100, Math.round((task.completedFloors / task.targetFloors) * 100))
             : 0;
 
-        // 1. Update Floating Pill
         if (this.pillEl) {
             this.pillEl.className = 'apd-pill ' + (
                 task.status === 'ERROR_PAUSED' ? 'apd-pill-error' :
@@ -891,7 +1240,6 @@ export class DirectorUI {
             }
         }
 
-        // 2. Update Modal Panel
         if (!this.modalEl) return;
         const $ = (sel) => this.modalEl.querySelector(sel);
 
@@ -900,12 +1248,9 @@ export class DirectorUI {
         $('#apd-floor-counter').textContent = `${task.completedFloors} / ${task.targetFloors} 楼 (${pct}%)`;
         $('#apd-progress-fill').style.width = `${pct}%`;
 
-        // Sync inputs only when not actively focused by user
         const syncIfUnfocused = (sel, val) => {
             const node = $(sel);
-            if (node && document.activeElement !== node) {
-                node.value = val ?? '';
-            }
+            if (node && document.activeElement !== node) node.value = val ?? '';
         };
         syncIfUnfocused('#apd-outline', task.outline);
         syncIfUnfocused('#apd-extra-req', task.extraRequirement);
@@ -938,6 +1283,7 @@ export class DirectorUI {
         if (!this.modalEl) return;
         this.panelOpen = true;
         this.modalEl.classList.remove('apd-hidden');
+        this._renderActiveComboBar();
         if (this.latestState) this.renderState(this.latestState);
     }
 

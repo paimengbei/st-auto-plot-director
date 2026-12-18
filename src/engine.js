@@ -14,7 +14,6 @@ export class PlotDirectorEngine {
         this.onShowBanner = onShowBanner;
 
         this.task = loadTaskState();
-        // If page refreshed while running, gracefully turn into PAUSED so user can resume
         if (this.task.status === 'RUNNING') {
             this.task.status = 'PAUSED';
             saveTaskState(this.task);
@@ -25,7 +24,7 @@ export class PlotDirectorEngine {
             this.task.status === 'ERROR_PAUSED' ? '异常暂停' : '已暂停';
 
         this.logs = [];
-        this.runToken = 0; // increments on every stop/pause to cancel in-flight loops cleanly
+        this.runToken = 0;
         this.isLoopActive = false;
         this.countdownLeft = 0;
         this.subRetryCount = 0;
@@ -179,7 +178,6 @@ export class PlotDirectorEngine {
             const settings = this.getSettings();
             const floorNum = this.task.completedFloors + 1;
 
-            // Step 1: Sub-API writes player reply (with retries)
             this.phase = '构思回复';
             this._emit();
 
@@ -193,7 +191,6 @@ export class PlotDirectorEngine {
             const { reply, directorNote, plotDone } = subResult.data;
             this.log(`第 ${floorNum} 楼玩家回复已生成（${reply.length} 字）：${reply.slice(0, 48)}${reply.length > 48 ? '...' : ''}`);
 
-            // Step 2: Optional pre-send countdown (semi-auto safeguard)
             const countdownSec = Math.max(0, Number(settings.preSendCountdownSec) || 0);
             if (countdownSec > 0) {
                 this._fillTextarea(reply);
@@ -208,10 +205,8 @@ export class PlotDirectorEngine {
             }
             if (isCancelled()) return;
 
-            // Read potentially user-edited text from textarea if countdown was active
             const finalTextToSend = countdownSec > 0 ? (this._readTextarea() || reply) : reply;
 
-            // Step 3: Send to SillyTavern & wait for main reply + health check + MVU guard (with retries)
             const mainResult = await this._sendAndWaitMainWithRetries(settings, floorNum, finalTextToSend, isCancelled);
             if (isCancelled()) return;
             if (!mainResult.ok) {
@@ -219,7 +214,6 @@ export class PlotDirectorEngine {
                 return;
             }
 
-            // Step 4: Commit floor progress & updated director note
             this.task.completedFloors = floorNum;
             if (directorNote) {
                 this.task.directorNote = directorNote;
@@ -228,7 +222,7 @@ export class PlotDirectorEngine {
             this.log(`✅ 第 ${floorNum}/${this.task.targetFloors} 楼完成。`);
 
             if (plotDone && floorNum < this.task.targetFloors) {
-                this.log(`检测到 [PLOT_DONE] 提前收尾标记，本段剧情已自然圆满结束！`);
+                this.log('检测到 [PLOT_DONE] 提前收尾标记，本段剧情已自然圆满结束！');
                 break;
             }
         }
@@ -293,10 +287,6 @@ export class PlotDirectorEngine {
             if (isCancelled()) return { ok: false, error: '已取消' };
             this.mainRetryCount = attempt;
 
-            const currentChat = getSTContext()?.chat || [];
-            const lastMsgBeforeAttempt = currentChat[currentChat.length - 1];
-            const prevSwipeText = lastMsgBeforeAttempt ? String(lastMsgBeforeAttempt.mes || '') : '';
-
             if (!userMessageSent) {
                 this.phase = '发送正文';
                 this._emit();
@@ -311,10 +301,9 @@ export class PlotDirectorEngine {
                 await sleep(waitSec * 1000);
                 if (isCancelled()) return { ok: false, error: '已取消' };
 
-                await this._triggerMainRetry(settings, prevChatLen);
+                await this._triggerMainRetry(settings);
             }
 
-            // Wait for main SillyTavern generation to finish
             this.phase = attempt === 0 ? '等正文生成' : `等正文重试(${attempt}/${maxRetries})`;
             this._emit();
 
@@ -324,24 +313,20 @@ export class PlotDirectorEngine {
             if (!genResult.ok) {
                 lastErr = genResult.reason;
                 this.log(`第 ${floorNum} 楼正文生成异常：${lastErr}`, 'warn');
-                // Try stopping hung generation before next retry
                 this._tryStopSTGeneration();
                 continue;
             }
 
-            // Small DOM/chat sync settle
             await sleep(500);
             if (isCancelled()) return { ok: false, error: '已取消' };
 
-            // Health check on the newly generated assistant message
-            const health = this._checkMainReplyHealth(settings, prevChatLen, attempt > 0 ? prevSwipeText : null);
+            const health = this._checkMainReplyHealth(settings, prevChatLen);
             if (!health.ok) {
                 lastErr = health.reason;
                 this.log(`第 ${floorNum} 楼正文体检未通过：${lastErr}`, 'warn');
                 continue;
             }
 
-            // MVU Three-Layer Guard & Cooldown
             this.phase = '等MVU结算';
             this._emit();
 
@@ -364,8 +349,7 @@ export class PlotDirectorEngine {
                         error: `MVU 变量守护触发严格暂停：${lastErr}。请确认变量状态后手动继续。`,
                     };
                 }
-                // policy === 'retry': loop will regenerate assistant message
-                this.log(`MVU 校验未通过，准备自动重刷当前正文楼层...`, 'warn');
+                this.log('MVU 校验未通过，准备自动重刷当前正文楼层...', 'warn');
                 continue;
             }
 
@@ -402,18 +386,15 @@ export class PlotDirectorEngine {
     _tryStopSTGeneration() {
         try {
             const stopBtn = document.getElementById('mes_stop');
-            if (stopBtn && stopBtn.offsetParent !== null) {
-                stopBtn.click();
-            }
+            if (stopBtn && stopBtn.offsetParent !== null) stopBtn.click();
         } catch { /* ignore */ }
     }
 
-    async _triggerMainRetry(settings, prevChatLen) {
+    async _triggerMainRetry(settings) {
         const ctx = getSTContext();
         const chat = ctx?.chat || [];
         const lastMsg = chat[chat.length - 1];
 
-        // Case A: User message is at the end (no assistant reply was created yet)
         if (!lastMsg || lastMsg.is_user) {
             this.log('检测到末尾为玩家消息（未生成正文），重新触发正文回复...');
             if (typeof ctx?.executeSlashCommandsWithOptions === 'function') {
@@ -432,7 +413,6 @@ export class PlotDirectorEngine {
             return;
         }
 
-        // Case B: Assistant reply exists (broken/empty/missing MVU) -> Regenerate or Swipe without duplicating user msg!
         if (settings.regenerateMethod === 'swipe') {
             const swipeBtn = document.querySelector('#chat .last_mes .swipe_right');
             if (swipeBtn) {
@@ -481,16 +461,9 @@ export class PlotDirectorEngine {
                 resolve({ ok, reason });
             };
 
-            const onStarted = () => {
-                sawGenerationStart = true;
-            };
-            const onEnded = () => {
-                // Delay slightly to allow chat array & DOM to commit
-                setTimeout(() => done(true), 350);
-            };
-            const onStopped = () => {
-                done(false, '酒馆生成被中断 (GENERATION_STOPPED)');
-            };
+            const onStarted = () => { sawGenerationStart = true; };
+            const onEnded = () => { setTimeout(() => done(true), 350); };
+            const onStopped = () => { done(false, '酒馆生成被中断 (GENERATION_STOPPED)'); };
 
             if (eventSource?.on) {
                 if (eventTypes.GENERATION_STARTED) {
@@ -511,7 +484,6 @@ export class PlotDirectorEngine {
                 }
             }
 
-            // Backup DOM polling in case events didn't fire (e.g. instant error or custom client)
             const startedAt = Date.now();
             const pollTimer = setInterval(() => {
                 if (isCancelled()) {
@@ -525,7 +497,6 @@ export class PlotDirectorEngine {
                 } else if (sawGenerationStart && Date.now() - startedAt > 2000) {
                     done(true);
                 } else if (!sawGenerationStart && Date.now() - startedAt > 12000) {
-                    // Wait up to 12s if ST never even entered busy state -> likely instant API error
                     done(false, '发送后 12 秒内酒馆未进入生成状态（可能主 API 报错或未连接）');
                 }
             }, 600);
@@ -538,7 +509,7 @@ export class PlotDirectorEngine {
         });
     }
 
-    _checkMainReplyHealth(settings, prevChatLen, prevSwipeText) {
+    _checkMainReplyHealth(settings, prevChatLen) {
         const ctx = getSTContext();
         const chat = ctx?.chat || [];
         if (chat.length <= prevChatLen) {
@@ -560,17 +531,12 @@ export class PlotDirectorEngine {
         if (settings.errorKeywords?.trim()) {
             try {
                 const errReg = new RegExp(settings.errorKeywords.trim(), 'i');
-                // Only flag error keywords when message is very short (< 250 chars) so normal story prose isn't falsely flagged
                 if (text.length < 250 && errReg.test(text)) {
                     return { ok: false, reason: `正文疑似包含报错信息：${text.slice(0, 80)}` };
                 }
-            } catch { /* ignore bad regex */ }
+            } catch { /* ignore */ }
         }
 
-        return {
-            ok: true,
-            messageId: lastIdx,
-            messageText: text,
-        };
+        return { ok: true, messageId: lastIdx, messageText: text };
     }
 }

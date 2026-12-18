@@ -1,4 +1,4 @@
-/* 自动剧情导演 (Auto Plot Director) v0.1.0 - Scoped & Mobile-First Styles */
+/* 自动剧情导演 (Auto Plot Director) v0.2.0 - Scoped & Mobile-First Styles */
 
 .apd-hidden {
     display: none !important;
@@ -28,9 +28,7 @@
     transition: border-color 0.2s ease, background 0.2s ease;
 }
 
-.apd-pill:active {
-    cursor: grabbing;
-}
+.apd-pill:active { cursor: grabbing; }
 
 .apd-pill-dot {
     width: 8px;
@@ -46,9 +44,7 @@
     animation: apd-pulse 1.4s infinite;
 }
 
-.apd-pill-done .apd-pill-dot {
-    background: #4ea8ff;
-}
+.apd-pill-done .apd-pill-dot { background: #4ea8ff; }
 
 .apd-pill-error {
     background: rgba(120, 22, 28, 0.94);
@@ -85,9 +81,7 @@
     flex-shrink: 0;
 }
 
-.apd-pill-action:hover {
-    background: rgba(255, 255, 255, 0.28);
-}
+.apd-pill-action:hover { background: rgba(255, 255, 255, 0.28); }
 
 @keyframes apd-pulse {
     0%, 100% { opacity: 1; transform: scale(1); }
@@ -151,8 +145,8 @@
 }
 
 .apd-panel {
-    width: min(96vw, 520px);
-    max-height: 88vh;
+    width: min(96vw, 540px);
+    max-height: 89vh;
     background: #171a24;
     color: #eaeef7;
     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -168,7 +162,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 12px 14px;
+    padding: 11px 14px;
     background: rgba(255, 255, 255, 0.03);
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
@@ -179,13 +173,21 @@
     gap: 10px;
 }
 
-.apd-logo {
-    font-size: 20px;
-}
+.apd-logo { font-size: 20px; }
 
 .apd-title {
     font-weight: 700;
     font-size: 15px;
+}
+
+.apd-ver {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(91, 140, 255, 0.2);
+    color: #9ec0ff;
+    margin-left: 4px;
 }
 
 .apd-subtitle {
@@ -201,18 +203,17 @@
     height: 28px;
     border-radius: 8px;
     cursor: pointer;
-    font-size: 14px;
+    font-size: 13px;
+    flex-shrink: 0;
 }
 
-.apd-icon-btn:hover {
-    background: rgba(255, 255, 255, 0.18);
-}
+.apd-icon-btn:hover { background: rgba(255, 255, 255, 0.18); }
 
-/* Tabs */
+/* 5-Column Tabs */
 .apd-tabs {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    background: rgba(0, 0, 0, 0.22);
+    grid-template-columns: repeat(5, 1fr);
+    background: rgba(0, 0, 0, 0.24);
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
@@ -220,18 +221,19 @@
     border: none;
     background: transparent;
     color: #9aa5bc;
-    padding: 10px 4px;
-    font-size: 12.5px;
+    padding: 10px 2px;
+    font-size: 12px;
     font-weight: 600;
     cursor: pointer;
     border-bottom: 2px solid transparent;
     transition: all 0.15s ease;
+    white-space: nowrap;
 }
 
 .apd-tab.active {
     color: #ffffff;
     border-bottom-color: #5b8cff;
-    background: rgba(91, 140, 255, 0.1);
+    background: rgba(91, 140, 255, 0.12);
 }
 
 .apd-body {
@@ -240,15 +242,37 @@
     -webkit-overflow-scrolling: touch;
 }
 
-.apd-tab-pane {
-    display: none;
+.apd-tab-pane { display: none; }
+.apd-tab-pane.active { display: block; }
+
+/* Layer Intro Banner */
+.apd-layer-banner {
+    background: rgba(91, 140, 255, 0.12);
+    border: 1px solid rgba(91, 140, 255, 0.32);
+    border-radius: 10px;
+    padding: 9px 11px;
+    margin-bottom: 11px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: #d6e3ff;
 }
 
-.apd-tab-pane.active {
+.apd-layer-banner strong {
     display: block;
+    font-size: 12.5px;
+    color: #ffffff;
+    margin-bottom: 2px;
 }
 
-/* Progress Card */
+.apd-subcard {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    padding: 10px;
+    margin-bottom: 10px;
+}
+
+/* Progress Card & Active Combo Bar */
 .apd-progress-card {
     background: rgba(255, 255, 255, 0.04);
     border: 1px solid rgba(255, 255, 255, 0.08);
@@ -288,6 +312,19 @@
     transition: width 0.25s ease;
 }
 
+.apd-combo-bar {
+    margin-top: 8px;
+    padding-top: 7px;
+    border-top: 1px dashed rgba(255, 255, 255, 0.1);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    font-size: 11.5px;
+    color: #b4c0d9;
+}
+
+.apd-combo-bar b { color: #e6eeff; }
+
 .apd-error-box {
     margin-top: 8px;
     padding: 8px 10px;
@@ -299,10 +336,80 @@
     line-height: 1.45;
 }
 
-/* Form Elements */
-.apd-field {
-    margin-bottom: 10px;
+/* Preset Entry Editor Cards */
+.apd-entry-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 260px;
+    overflow-y: auto;
+    padding-right: 2px;
 }
+
+.apd-entry-card {
+    background: #11141d;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+    padding: 8px;
+}
+
+.apd-entry-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+    font-size: 12px;
+}
+
+.apd-entry-toggle {
+    display: flex !important;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0 !important;
+}
+
+.apd-entry-name {
+    padding: 4px 7px !important;
+    font-size: 12px !important;
+}
+
+.apd-entry-role {
+    width: auto !important;
+    padding: 4px 6px !important;
+    font-size: 11.5px !important;
+}
+
+.apd-entry-content {
+    font-size: 12px !important;
+    padding: 6px 8px !important;
+}
+
+.apd-entry-preview {
+    font-size: 11.5px;
+    color: #9ba6be;
+    line-height: 1.4;
+    word-break: break-word;
+}
+
+.apd-preview-pre {
+    margin: 0;
+    padding: 8px;
+    background: #0e1118;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #cbd6ed;
+    font-size: 11.5px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+/* Form Elements */
+.apd-field { margin-bottom: 10px; }
 
 .apd-field label {
     display: block;
@@ -359,10 +466,7 @@
     align-items: center;
 }
 
-.apd-flex-1 {
-    flex: 1;
-    min-width: 0;
-}
+.apd-flex-1 { flex: 1; min-width: 0; }
 
 .apd-check-row {
     display: flex;
@@ -399,14 +503,8 @@
     transition: background 0.15s ease;
 }
 
-.apd-btn:hover:not(:disabled) {
-    background: rgba(255, 255, 255, 0.16);
-}
-
-.apd-btn:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-}
+.apd-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); }
+.apd-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .apd-btn-primary {
     background: #4676f5;
@@ -414,9 +512,7 @@
     color: #fff;
 }
 
-.apd-btn-primary:hover:not(:disabled) {
-    background: #5784ff;
-}
+.apd-btn-primary:hover:not(:disabled) { background: #5784ff; }
 
 .apd-btn-warn {
     background: rgba(245, 166, 35, 0.2);
@@ -467,17 +563,9 @@
     word-break: break-word;
 }
 
-.apd-log-ts {
-    color: #7c89a6;
-}
-
-.apd-log-warn {
-    color: #ffd07a;
-}
-
-.apd-log-error {
-    color: #ff8e97;
-}
+.apd-log-ts { color: #7c89a6; }
+.apd-log-warn { color: #ffd07a; }
+.apd-log-error { color: #ff8e97; }
 
 .apd-hint-box {
     margin-top: 8px;
@@ -495,6 +583,10 @@
         width: 98vw;
         max-height: 90vh;
         border-radius: 12px;
+    }
+    .apd-tab {
+        font-size: 11.5px;
+        padding: 9px 1px;
     }
     .apd-row-2, .apd-row-3 {
         grid-template-columns: 1fr;

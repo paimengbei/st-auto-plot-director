@@ -1,11 +1,13 @@
 import {
     MODULE_NAME,
+    PLUGIN_VERSION,
     STORAGE_TASK_KEY,
     STORAGE_PILL_POS_KEY,
-    BUILTIN_PRESETS,
+    BUILTIN_PLOT_TEMPLATES,
     createDefaultSettings,
     createEmptyTask,
 } from './defaults.js';
+import { parseStylePresetFile } from './presetParser.js';
 
 export function getSTContext() {
     try {
@@ -35,8 +37,26 @@ export function loadSettings() {
     }
 
     const merged = { ...defaults, ...stored };
-    if (!Array.isArray(merged.customPresets)) {
-        merged.customPresets = [];
+
+    // Smooth migration from v0.1.0 field names (customPresets -> customPlotTemplates)
+    if (!Array.isArray(merged.customPlotTemplates)) {
+        merged.customPlotTemplates = [];
+    }
+    if (Array.isArray(stored?.customPresets) && stored.customPresets.length > 0 && merged.customPlotTemplates.length === 0) {
+        merged.customPlotTemplates = stored.customPresets;
+    }
+    if (stored?.activePresetId && !stored?.activePlotTemplateId) {
+        const legacyMap = {
+            builtin_compact: 'tpl_compact',
+            builtin_slice_of_life: 'tpl_slice_of_life',
+            builtin_strict_beats: 'tpl_strict_beats',
+            builtin_minimal_action: 'tpl_minimal_action',
+        };
+        merged.activePlotTemplateId = legacyMap[stored.activePresetId] || stored.activePresetId;
+    }
+
+    if (!Array.isArray(merged.importedStylePresets)) {
+        merged.importedStylePresets = [];
     }
 
     if (ctx?.extensionSettings) {
@@ -62,27 +82,108 @@ export function saveSettings(settings) {
     }
 }
 
-export function getAllPresets(settings) {
-    return [...BUILTIN_PRESETS, ...(settings.customPresets || [])];
+// ============================================================
+// PART 1: Base / Style LLM Presets (最高优先级酒馆/文风预设)
+// ============================================================
+
+export function getImportedStylePresets(settings) {
+    return Array.isArray(settings.importedStylePresets) ? settings.importedStylePresets : [];
 }
 
-export function getActivePreset(settings) {
-    const all = getAllPresets(settings);
-    return all.find(p => p.id === settings.activePresetId) || BUILTIN_PRESETS[0];
+export function getActiveImportedStylePreset(settings) {
+    const list = getImportedStylePresets(settings);
+    if (!list.length) return null;
+    return list.find(p => p.id === settings.activeStylePresetId) || list[0];
 }
 
-export function saveCustomPreset(settings, presetData) {
-    const list = Array.isArray(settings.customPresets) ? [...settings.customPresets] : [];
+export function importStylePresetFromFile(settings, fileText, fileName) {
+    const parsed = parseStylePresetFile(fileText, fileName);
+    const preset = {
+        id: 'style_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+        name: parsed.name,
+        sourceType: parsed.sourceType,
+        importedAt: new Date().toISOString(),
+        entries: parsed.entries,
+        params: parsed.params || {},
+    };
+    const list = [...getImportedStylePresets(settings), preset];
+    settings.importedStylePresets = list;
+    settings.activeStylePresetId = preset.id;
+    settings.stylePresetMode = 'imported';
+    saveSettings(settings);
+    return preset;
+}
+
+export function createBlankStylePreset(settings, name = '新建自定义文风预设', content = '') {
+    const preset = {
+        id: 'style_' + Date.now(),
+        name: name.trim() || '新建自定义文风预设',
+        sourceType: 'manual',
+        importedAt: new Date().toISOString(),
+        entries: [{
+            identifier: 'main_style',
+            name: '主文风/规则指令',
+            role: 'system',
+            content: content || '请保持自然细腻的叙事文风，贴合角色性格与当前情境，避免生硬的机械腔。',
+            enabled: true,
+        }],
+        params: {},
+    };
+    settings.importedStylePresets = [...getImportedStylePresets(settings), preset];
+    settings.activeStylePresetId = preset.id;
+    settings.stylePresetMode = 'imported';
+    saveSettings(settings);
+    return preset;
+}
+
+export function deleteImportedStylePreset(settings, presetId) {
+    const list = getImportedStylePresets(settings).filter(p => p.id !== presetId);
+    settings.importedStylePresets = list;
+    if (settings.activeStylePresetId === presetId) {
+        settings.activeStylePresetId = list[0]?.id || '';
+    }
+    saveSettings(settings);
+}
+
+export function exportActiveStylePresetPayload(settings) {
+    const active = getActiveImportedStylePreset(settings);
+    if (!active) throw new Error('当前没有可导出的独立基础预设');
+    return {
+        format: 'st-auto-plot-director-style-preset',
+        version: PLUGIN_VERSION,
+        exportedAt: new Date().toISOString(),
+        name: active.name,
+        sourceType: active.sourceType,
+        entries: active.entries,
+        params: active.params || {},
+    };
+}
+
+// ============================================================
+// PART 2: Plot Progression Templates (剧情推进提示词模板)
+// ============================================================
+
+export function getAllPlotTemplates(settings) {
+    return [...BUILTIN_PLOT_TEMPLATES, ...(settings.customPlotTemplates || [])];
+}
+
+export function getActivePlotTemplate(settings) {
+    const all = getAllPlotTemplates(settings);
+    return all.find(p => p.id === settings.activePlotTemplateId) || BUILTIN_PLOT_TEMPLATES[0];
+}
+
+export function saveCustomPlotTemplate(settings, tplData) {
+    const list = Array.isArray(settings.customPlotTemplates) ? [...settings.customPlotTemplates] : [];
     const clean = {
-        id: presetData.id && !presetData.builtin ? presetData.id : 'custom_' + Date.now(),
-        name: (presetData.name || '未命名预设').trim(),
+        id: tplData.id && !tplData.builtin ? tplData.id : 'tpl_custom_' + Date.now(),
+        name: (tplData.name || '未命名推进模板').trim(),
         builtin: false,
-        systemPrompt: String(presetData.systemPrompt || ''),
-        pacingIntro: String(presetData.pacingIntro || ''),
-        pacingMid: String(presetData.pacingMid || ''),
-        pacingOutro: String(presetData.pacingOutro || ''),
-        useDirectorNote: presetData.useDirectorNote !== false,
-        enableEarlyDone: presetData.enableEarlyDone !== false,
+        systemPrompt: String(tplData.systemPrompt || ''),
+        pacingIntro: String(tplData.pacingIntro || ''),
+        pacingMid: String(tplData.pacingMid || ''),
+        pacingOutro: String(tplData.pacingOutro || ''),
+        useDirectorNote: tplData.useDirectorNote !== false,
+        enableEarlyDone: tplData.enableEarlyDone !== false,
     };
 
     const idx = list.findIndex(p => p.id === clean.id);
@@ -91,74 +192,81 @@ export function saveCustomPreset(settings, presetData) {
     } else {
         list.push(clean);
     }
-    settings.customPresets = list;
-    settings.activePresetId = clean.id;
+    settings.customPlotTemplates = list;
+    settings.activePlotTemplateId = clean.id;
     saveSettings(settings);
     return clean;
 }
 
-export function deleteCustomPreset(settings, presetId) {
-    settings.customPresets = (settings.customPresets || []).filter(p => p.id !== presetId);
-    if (settings.activePresetId === presetId) {
-        settings.activePresetId = BUILTIN_PRESETS[0].id;
+export function deleteCustomPlotTemplate(settings, tplId) {
+    settings.customPlotTemplates = (settings.customPlotTemplates || []).filter(p => p.id !== tplId);
+    if (settings.activePlotTemplateId === tplId) {
+        settings.activePlotTemplateId = BUILTIN_PLOT_TEMPLATES[0].id;
     }
     saveSettings(settings);
 }
 
-export function exportPresetsPayload(settings, onlyActive = false) {
+export function exportPlotTemplatesPayload(settings, onlyActive = true) {
     if (onlyActive) {
-        const active = getActivePreset(settings);
+        const active = getActivePlotTemplate(settings);
         return {
-            format: 'st-auto-plot-director-preset',
-            version: '0.1.0',
+            format: 'st-auto-plot-director-plot-template',
+            version: PLUGIN_VERSION,
             exportedAt: new Date().toISOString(),
-            presets: [{ ...active, builtin: false }],
+            templates: [{ ...active, builtin: false }],
         };
     }
     return {
-        format: 'st-auto-plot-director-preset-pack',
-        version: '0.1.0',
+        format: 'st-auto-plot-director-plot-template-pack',
+        version: PLUGIN_VERSION,
         exportedAt: new Date().toISOString(),
-        presets: (settings.customPresets || []).map(p => ({ ...p, builtin: false })),
+        templates: (settings.customPlotTemplates || []).map(p => ({ ...p, builtin: false })),
     };
 }
 
-export function importPresetsPayload(settings, jsonText) {
+export function importPlotTemplatesPayload(settings, jsonText) {
     const parsed = JSON.parse(jsonText);
     let incoming = [];
 
     if (Array.isArray(parsed)) {
         incoming = parsed;
+    } else if (Array.isArray(parsed?.templates)) {
+        incoming = parsed.templates;
     } else if (Array.isArray(parsed?.presets)) {
+        // Backward compatible with v0.1.0 exported template files
         incoming = parsed.presets;
     } else if (parsed && typeof parsed === 'object' && typeof parsed.systemPrompt === 'string') {
         incoming = [parsed];
     } else {
-        throw new Error('JSON 格式不符合本插件预设规范（缺少 presets 数组或 systemPrompt 字段）');
+        throw new Error('JSON 格式不符合剧情推进模板规范（提示：如果要导入酒馆文风预设，请切到「🎨 预设」页导入）');
     }
 
     let importedCount = 0;
-    let lastId = settings.activePresetId;
+    let lastId = settings.activePlotTemplateId;
     for (const item of incoming) {
         if (!item || typeof item.systemPrompt !== 'string') continue;
-        const saved = saveCustomPreset(settings, {
+        const saved = saveCustomPlotTemplate(settings, {
             ...item,
-            id: 'custom_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+            id: 'tpl_custom_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
             builtin: false,
-            name: item.name || '导入的预设',
+            name: item.name || '导入的推进模板',
         });
         lastId = saved.id;
         importedCount++;
     }
 
     if (importedCount === 0) {
-        throw new Error('未在文件中找到有效预设');
+        throw new Error('未在文件中找到有效的剧情推进模板');
     }
 
-    settings.activePresetId = lastId;
+    settings.activePlotTemplateId = lastId;
     saveSettings(settings);
     return importedCount;
 }
+
+// ============================================================
+// Task State & Pill Position Persistence
+// ============================================================
 
 export function loadTaskState() {
     const empty = createEmptyTask();
@@ -178,9 +286,7 @@ export function saveTaskState(task) {
             ...task,
             updatedAt: Date.now(),
         }));
-    } catch {
-        // ignore
-    }
+    } catch { /* ignore */ }
 }
 
 export function loadPillPosition() {
@@ -195,7 +301,5 @@ export function loadPillPosition() {
 export function savePillPosition(pos) {
     try {
         localStorage.setItem(STORAGE_PILL_POS_KEY, JSON.stringify(pos));
-    } catch {
-        // ignore
-    }
+    } catch { /* ignore */ }
 }

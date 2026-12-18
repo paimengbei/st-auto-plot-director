@@ -1,3 +1,4 @@
+import { PLUGIN_VERSION } from './src/defaults.js';
 import { loadSettings, getSTContext } from './src/storage.js';
 import { PlotDirectorEngine } from './src/engine.js';
 import { DirectorUI } from './src/ui.js';
@@ -21,15 +22,14 @@ function initExtension() {
     ui.mount();
     engine._emit();
 
-    // Expose safe debug handle
     window.STAutoPlotDirector = {
-        version: '0.1.0',
+        version: PLUGIN_VERSION,
         open: () => ui.openPanel(),
         pause: () => engine.pause(),
         start: () => engine.startOrResume(),
     };
 
-    console.log('[自动剧情导演] v0.1.0 已加载（兼容 SillyTavern & TauriTavern）');
+    console.log(`[自动剧情导演] v${PLUGIN_VERSION} 已加载（双层预设架构 · 兼容 SillyTavern & TauriTavern）`);
 }
 
 function bootstrap() {
@@ -38,12 +38,9 @@ function bootstrap() {
     const eventTypes = ctx?.event_types;
 
     if (eventSource?.on && eventTypes?.APP_READY) {
-        eventSource.on(eventTypes.APP_READY, () => {
-            setTimeout(initExtension, 150);
-        });
+        eventSource.on(eventTypes.APP_READY, () => setTimeout(initExtension, 150));
     }
 
-    // Fallback in case APP_READY already fired before module loaded
     if (document.readyState === 'complete' || document.readyState === 'interactive') {
         setTimeout(initExtension, 800);
     } else {

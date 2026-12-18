@@ -1,11 +1,5 @@
 /**
  * TauriTavern & Browser universal 5-layer strong alert manager + Wake Lock.
- * Layers:
- * 1. Web Audio API synthesized alarm + pure-JS WAV DataURI <audio> fallback
- * 2. Vibration API (Android browser / WebView when supported)
- * 3. Tauri native notification / Web Notification API (safe probe)
- * 4. High-contrast visual banner + floating pill red pulse (wired via callback)
- * 5. Document title flasher
  */
 
 class AlertManager {
@@ -17,10 +11,6 @@ class AlertManager {
         this.fallbackAudioEl = null;
     }
 
-    /**
-     * Call inside a user click gesture (e.g., clicking Start) so mobile WebViews
-     * and TauriTavern unlock audio playback for later background errors.
-     */
     unlockAudio() {
         try {
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -32,9 +22,7 @@ class AlertManager {
                     this.audioCtx.resume().catch(() => {});
                 }
             }
-        } catch {
-            // ignore
-        }
+        } catch { /* ignore */ }
     }
 
     async acquireWakeLock(enabled) {
@@ -46,9 +34,7 @@ class AlertManager {
                     this.wakeLock = null;
                 });
             }
-        } catch {
-            // Unsupported or denied in current WebView; safe to ignore
-        }
+        } catch { /* ignore */ }
     }
 
     async releaseWakeLock() {
@@ -62,9 +48,6 @@ class AlertManager {
         }
     }
 
-    /**
-     * Generate a tiny valid PCM WAV Data URI for fallback playback if AudioContext fails.
-     */
     _buildFallbackBeepWav(freq = 880, durationSec = 0.25) {
         const sampleRate = 8000;
         const numSamples = Math.floor(sampleRate * durationSec);
@@ -82,12 +65,12 @@ class AlertManager {
         writeStr(8, 'WAVE');
         writeStr(12, 'fmt ');
         view.setUint32(16, 16, true);
-        view.setUint16(20, 1, true); // PCM
-        view.setUint16(22, 1, true); // mono
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
         view.setUint32(24, sampleRate, true);
         view.setUint32(28, sampleRate, true);
         view.setUint16(32, 1, true);
-        view.setUint16(34, 8, true); // 8-bit
+        view.setUint16(34, 8, true);
         writeStr(36, 'data');
         view.setUint32(40, numSamples, true);
 
@@ -110,12 +93,8 @@ class AlertManager {
         try {
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
             if (AudioCtx) {
-                if (!this.audioCtx) {
-                    this.audioCtx = new AudioCtx();
-                }
-                if (this.audioCtx.state === 'suspended') {
-                    await this.audioCtx.resume();
-                }
+                if (!this.audioCtx) this.audioCtx = new AudioCtx();
+                if (this.audioCtx.state === 'suspended') await this.audioCtx.resume();
 
                 const ctx = this.audioCtx;
                 const now = ctx.currentTime;
@@ -144,7 +123,6 @@ class AlertManager {
                     scheduleTone(659.25, 0.20, 0.25, 'triangle', 0.25);
                     scheduleTone(783.99, 0.40, 0.35, 'triangle', 0.25);
                 } else {
-                    // triple_beep (default)
                     scheduleTone(880, 0.0, 0.16, 'sine', 0.30);
                     scheduleTone(880, 0.24, 0.16, 'sine', 0.30);
                     scheduleTone(1046.5, 0.48, 0.32, 'sine', 0.32);
@@ -173,13 +151,10 @@ class AlertManager {
             if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
                 navigator.vibrate([280, 140, 280, 140, 480]);
             }
-        } catch {
-            // Desktop or restricted WebView
-        }
+        } catch { /* ignore */ }
     }
 
     async sendSystemNotification(title, body) {
-        // 1. Safe probe for Tauri v2 notification plugin if exposed on window.__TAURI__
         try {
             const tauriNotif = window.__TAURI__?.notification;
             if (tauriNotif?.sendNotification) {
@@ -198,11 +173,8 @@ class AlertManager {
                     return true;
                 }
             }
-        } catch {
-            // Fall through to standard Notification API
-        }
+        } catch { /* fall through */ }
 
-        // 2. Standard browser / WebView2 Notification API
         try {
             if (typeof window !== 'undefined' && 'Notification' in window) {
                 if (Notification.permission === 'granted') {
@@ -216,9 +188,7 @@ class AlertManager {
                     }
                 }
             }
-        } catch {
-            // Blocked in WebView; silently degrade
-        }
+        } catch { /* ignore */ }
         return false;
     }
 
@@ -236,37 +206,23 @@ class AlertManager {
         if (this.titleTimer) {
             clearInterval(this.titleTimer);
             this.titleTimer = null;
-            if (this.originalTitle) {
-                document.title = this.originalTitle;
-            }
+            if (this.originalTitle) document.title = this.originalTitle;
         }
     }
 
     async triggerStrongAlert(settings, { title, message, onShowBanner }) {
-        if (settings.alertSoundEnabled) {
-            await this.playSound(settings.alertSoundType);
-        }
-        if (settings.alertVibrateEnabled) {
-            this.vibrate();
-        }
-        if (settings.alertNotifyEnabled) {
-            this.sendSystemNotification(title, message).catch(() => {});
-        }
-        if (settings.alertTitleFlashEnabled) {
-            this.startTitleFlash('⚠ 自动剧情异常');
-        }
+        if (settings.alertSoundEnabled) await this.playSound(settings.alertSoundType);
+        if (settings.alertVibrateEnabled) this.vibrate();
+        if (settings.alertNotifyEnabled) this.sendSystemNotification(title, message).catch(() => {});
+        if (settings.alertTitleFlashEnabled) this.startTitleFlash('⚠ 自动剧情异常');
         if (settings.alertBannerEnabled && typeof onShowBanner === 'function') {
             onShowBanner(title, message);
         }
     }
 
     async triggerDoneNotice(settings, { title, message }) {
-        if (settings.alertSoundEnabled) {
-            await this.playSound('chime');
-        }
-        if (settings.alertNotifyEnabled) {
-            this.sendSystemNotification(title, message).catch(() => {});
-        }
+        if (settings.alertSoundEnabled) await this.playSound('chime');
+        if (settings.alertNotifyEnabled) this.sendSystemNotification(title, message).catch(() => {});
     }
 }
 

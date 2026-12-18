@@ -4,17 +4,10 @@ function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-/**
- * Safely detect whether MVU (MagVarUpdate) is active in the current SillyTavern / TauriTavern runtime.
- */
 export function detectMvuRuntime() {
-    const mvu = window.Mvu || globalThis.Mvu || null;
-    return mvu;
+    return window.Mvu || globalThis.Mvu || null;
 }
 
-/**
- * Try to snapshot current MVU variables for comparison before/after generation.
- */
 export function snapshotMvuData(messageId) {
     try {
         const mvu = detectMvuRuntime();
@@ -26,26 +19,16 @@ export function snapshotMvuData(messageId) {
     }
 }
 
-/**
- * Check if message text matches user-configured MVU tag regex.
- */
 export function checkMvuTagInMessage(messageText, regexPattern) {
     if (!regexPattern || !regexPattern.trim()) return true;
     try {
         const reg = new RegExp(regexPattern, 'i');
         return reg.test(String(messageText || ''));
     } catch {
-        // Invalid regex: do not falsely block
         return true;
     }
 }
 
-/**
- * Three-layer MVU & post-generation gatekeeper:
- * Layer 1: Wait for Mvu.events.VARIABLE_UPDATE_ENDED (or snapshot change fallback)
- * Layer 2: Optional variable tag integrity check
- * Layer 3: Cooldown buffer for ST chat save / regex / database extensions
- */
 export async function waitForMvuAndSettle({
     settings,
     latestMessageId,
@@ -75,9 +58,7 @@ export async function waitForMvuAndSettle({
                 isCancelled,
             });
 
-            if (isCancelled()) {
-                return { ok: false, cancelled: true, reason: '任务已取消' };
-            }
+            if (isCancelled()) return { ok: false, cancelled: true, reason: '任务已取消' };
 
             if (eventResult.settled) {
                 onLog(`MVU 变量已确认结算（途径：${eventResult.via}）。`);
@@ -91,7 +72,6 @@ export async function waitForMvuAndSettle({
             }
         }
 
-        // Layer 2: Optional variable tag check inside generated assistant message
         if (settings.mvuCheckTagEnabled) {
             const matched = checkMvuTagInMessage(latestMessageText, settings.mvuTagRegex);
             if (!matched) {
@@ -107,7 +87,6 @@ export async function waitForMvuAndSettle({
         }
     }
 
-    // Layer 3: Floor cooldown buffer
     const cooldownSec = Math.max(0, Number(settings.floorCooldownSec) || 0);
     if (cooldownSec > 0) {
         onLog(`楼层冷却缓冲 ${cooldownSec} 秒...`);
@@ -144,7 +123,6 @@ function waitForMvuEventOrSnapshot({
 
         const handler = () => finish(true, 'MVU原生事件');
 
-        // Hook 1: Tavern Helper global eventOn / eventRemoveListener
         if (typeof window.eventOn === 'function') {
             try {
                 const off = window.eventOn(eventName, handler);
@@ -157,7 +135,6 @@ function waitForMvuEventOrSnapshot({
             } catch { /* ignore */ }
         }
 
-        // Hook 2: SillyTavern eventSource fallback
         const ctx = getSTContext();
         if (ctx?.eventSource?.on) {
             try {
@@ -166,14 +143,12 @@ function waitForMvuEventOrSnapshot({
             } catch { /* ignore */ }
         }
 
-        // Hook 3: Snapshot polling fallback (in case MVU already finished right before we attached)
         const startTime = Date.now();
         const pollTimer = setInterval(() => {
             if (isCancelled()) {
                 finish(false, 'cancelled');
                 return;
             }
-            // Give native event a tiny 1.2s head start before checking snapshot delta
             if (Date.now() - startTime >= 1200) {
                 const curSnap = snapshotMvuData(latestMessageId);
                 if (curSnap && prevSnapshot && curSnap !== prevSnapshot) {
@@ -184,9 +159,7 @@ function waitForMvuEventOrSnapshot({
         }, 500);
         cleanups.push(() => clearInterval(pollTimer));
 
-        // Timeout guard
         const timeoutTimer = setTimeout(() => {
-            // One final check: if snapshot exists on this message at timeout and changed
             const curSnap = snapshotMvuData(latestMessageId);
             if (curSnap && prevSnapshot && curSnap !== prevSnapshot) {
                 finish(true, '超时前快照比对');
