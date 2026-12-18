@@ -72,10 +72,18 @@ export function loadSettings() {
         if (stored?.tailAnchorOverride === undefined) merged.tailAnchorOverride = true;
         if (stored?.enablePlayerRoleShield === undefined) merged.enablePlayerRoleShield = true;
     }
-    if (prevSchema < SETTINGS_SCHEMA_VERSION) {
-        // v0.5.0: default to 'outline_director' (剧情走向概要模式) + Scene Stop Guard
+    if (prevSchema < 5) {
         if (!stored?.replyOutputStyle) merged.replyOutputStyle = 'outline_director';
         if (stored?.enableSceneStopGuard === undefined) merged.enableSceneStopGuard = true;
+    }
+    if (prevSchema < SETTINGS_SCHEMA_VERSION) {
+        // v0.6.0: enable built-in Tool-Call Armor & Anti-Truncation for Sub-API by default
+        if (stored?.toolTransportEnabled === undefined) merged.toolTransportEnabled = true;
+        if (!stored?.toolTransportPipeline) merged.toolTransportPipeline = 'auto';
+        if (!stored?.toolChoiceStrategy) merged.toolChoiceStrategy = 'named';
+        if (!stored?.thinkingSuppressMode) merged.thinkingSuppressMode = 'auto';
+        if (stored?.attachThoughtSignature === undefined) merged.attachThoughtSignature = true;
+        if (stored?.textPaddingUserEnabled === undefined) merged.textPaddingUserEnabled = true;
         merged.settingsSchemaVersion = SETTINGS_SCHEMA_VERSION;
     }
 

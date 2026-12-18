@@ -18,7 +18,7 @@ import {
     savePillPosition,
 } from './storage.js';
 import { readLiveSillyTavernMainPreset } from './presetParser.js';
-import { fetchAvailableModels, testSubApiConnection, buildDirectorPayload, generateFloorPlan } from './api.js';
+import { fetchAvailableModels, testSubApiConnection, testToolTransportConnection, buildDirectorPayload, generateFloorPlan } from './api.js';
 import { collectRichChatContext } from './contextExtractor.js';
 import { alertManager } from './alertManager.js';
 
@@ -588,8 +588,64 @@ export class DirectorUI {
                             </div>
                         </div>
 
+                        <hr class="apd-hr" />
+                        <div class="apd-subcard">
+                            <div class="apd-section-title" style="margin-top:0;">🛡️ 内置副 API 破甲与反截断通道（移植自创世回廊 v8）</div>
+                            <div class="apd-hint" style="margin-bottom:8px;">
+                                酒馆助手脚本只拦截酒馆主连接，拦不到插件的独立副 API！开启后，副 API 请求将自动套用工具调用破甲封装、思考抑制与防截断还原。
+                            </div>
+                            <div class="apd-check-row" style="margin-top:0;">
+                                <label><input type="checkbox" id="apd-tool-transport" /> 开启「工具调用破甲 + 反截断通道」（强烈推荐，显著降低拒答与重试）</label>
+                                <label><input type="checkbox" id="apd-attach-sig" /> 自动为 Gemini/反代附加思考签名绕过 (skip_thought_signature_validator)</label>
+                            </div>
+                            <div class="apd-row-3">
+                                <div class="apd-field">
+                                    <label>封装管道模式</label>
+                                    <select id="apd-tool-pipeline">
+                                        <option value="auto">自动适配（推荐）</option>
+                                        <option value="simple">通用单工具破甲</option>
+                                        <option value="corridor">创世回廊多阶段(特图)</option>
+                                    </select>
+                                </div>
+                                <div class="apd-field">
+                                    <label>工具锁定策略</label>
+                                    <select id="apd-tool-choice">
+                                        <option value="named">named（锁定输出，推荐）</option>
+                                        <option value="required">required（强制工具）</option>
+                                        <option value="auto">auto（报400时选此项）</option>
+                                    </select>
+                                </div>
+                                <div class="apd-field">
+                                    <label>思考抑制(防英文自审)</label>
+                                    <select id="apd-thinking-suppress">
+                                        <option value="auto">自动匹配模型（推荐）</option>
+                                        <option value="none">强制关闭思考 (none)</option>
+                                        <option value="low">低思考 (low)</option>
+                                        <option value="off">不注入此参数</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <details class="apd-details" style="margin-top:6px;">
+                                <summary>📄 文本稀释填充（高尺度审核兜底，可选）</summary>
+                                <div class="apd-check-row">
+                                    <label><input type="checkbox" id="apd-pad-prompt-on" /> 启用头部中性文本稀释（追加在第一条 system 前方，防审核误杀）</label>
+                                    <label><input type="checkbox" id="apd-pad-user-on" /> 自动展开预设里的 {{LATEST_USER_INPUT}} / {{占位2}} 占位符</label>
+                                </div>
+                                <div class="apd-field">
+                                    <label>头部稀释字数上限 <span class="apd-hint">（默认 3000 字省 Token；遇强审核可拉到 8000~14000）</span></label>
+                                    <input type="number" id="apd-pad-prompt-chars" min="300" max="15000" step="500" value="3000" />
+                                </div>
+                                <div class="apd-field">
+                                    <label>自定义头部填充文本 <span class="apd-hint">（留空则自动使用内置超现实文本库）</span></label>
+                                    <textarea id="apd-pad-custom-text" rows="2" placeholder="留空即可使用内置文本库..."></textarea>
+                                </div>
+                            </details>
+                        </div>
+
                         <div class="apd-btn-row">
-                            <button type="button" class="apd-btn apd-btn-primary" id="apd-test-api">🔌 测试 API 连通性</button>
+                            <button type="button" class="apd-btn apd-btn-primary" id="apd-test-api">🔌 基础连通测试</button>
+                            <button type="button" class="apd-btn apd-btn-warn" id="apd-test-shield-api">🛡️ 测试破甲通道</button>
                         </div>
                         <div id="apd-api-test-result" class="apd-hint-box apd-hidden"></div>
                     </div>
@@ -1057,6 +1113,28 @@ export class DirectorUI {
         this._refreshContextRadar();
         });
 
+        bindSetting('#apd-tool-transport', 'toolTransportEnabled', Boolean);
+        bindSetting('#apd-attach-sig', 'attachThoughtSignature', Boolean);
+        bindSetting('#apd-tool-pipeline', 'toolTransportPipeline', String);
+        bindSetting('#apd-tool-choice', 'toolChoiceStrategy', String);
+        bindSetting('#apd-thinking-suppress', 'thinkingSuppressMode', String);
+        bindSetting('#apd-pad-prompt-on', 'textPaddingPromptEnabled', Boolean);
+        bindSetting('#apd-pad-user-on', 'textPaddingUserEnabled', Boolean);
+        bindSetting('#apd-pad-prompt-chars', 'textPaddingPromptChars', v => Math.max(300, Math.min(15000, parseInt(v, 10) || 3000)));
+        bindSetting('#apd-pad-custom-text', 'customPaddingPromptText', String);
+
+        $('#apd-test-shield-api').addEventListener('click', async () => {
+            const box = $('#apd-api-test-result');
+            box.classList.remove('apd-hidden');
+            box.textContent = '正在通过工具调用破甲通道测试副 API...';
+            try {
+                const msg = await testToolTransportConnection(this.settings);
+                box.textContent = `✅ ${msg}`;
+            } catch (err) {
+                box.textContent = `❌ 破甲通道测试失败：${err?.message || err}`;
+            }
+        });
+
         $('#apd-test-api').addEventListener('click', async () => {
             const box = $('#apd-api-test-result');
             box.classList.remove('apd-hidden');
@@ -1141,6 +1219,15 @@ export class DirectorUI {
         $('#apd-api-temp').value = s.apiTemperature;
         $('#apd-api-tokens').value = s.apiMaxTokens;
         $('#apd-api-timeout').value = s.apiTimeoutSec;
+        $('#apd-tool-transport').checked = s.toolTransportEnabled !== false;
+        $('#apd-attach-sig').checked = s.attachThoughtSignature !== false;
+        $('#apd-tool-pipeline').value = s.toolTransportPipeline || 'auto';
+        $('#apd-tool-choice').value = s.toolChoiceStrategy || 'named';
+        $('#apd-thinking-suppress').value = s.thinkingSuppressMode || 'auto';
+        $('#apd-pad-prompt-on').checked = !!s.textPaddingPromptEnabled;
+        $('#apd-pad-user-on').checked = s.textPaddingUserEnabled !== false;
+        $('#apd-pad-prompt-chars').value = s.textPaddingPromptChars || 3000;
+        $('#apd-pad-custom-text').value = s.customPaddingPromptText || '';
         this._toggleApiModeBox();
 
         $('#apd-strict-tag-gate').checked = s.strictReplyTagGate !== false;
@@ -1205,9 +1292,12 @@ export class DirectorUI {
         }
 
         const tpl = getActivePlotTemplate(this.settings);
+        const shieldTag = this.settings.apiMode === 'custom' && this.settings.toolTransportEnabled !== false
+            ? `+破甲(${this.settings.toolTransportPipeline || 'auto'})`
+            : '';
         const engineText = this.settings.apiMode === 'main'
             ? '酒馆主连接'
-            : `副API(${this.settings.apiModel || '未填模型'})`;
+            : `副API(${this.settings.apiModel || '未填模型'}${shieldTag})`;
 
         const styleObj = REPLY_OUTPUT_STYLES.find(x => x.id === (this.settings.replyOutputStyle || 'outline_director')) || REPLY_OUTPUT_STYLES[0];
         const shortStyle = styleObj.id === 'outline_director' ? '走向概要' : (styleObj.id === 'hybrid_ooc' ? '行动+括号指令' : '纯玩家扮演');

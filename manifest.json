@@ -6,7 +6,7 @@
     "js": "index.js",
     "css": "style.css",
     "author": "Auto Plot Director",
-    "version": "0.5.0",
+    "version": "0.6.0",
     "homePage": "https://github.com/paimengbei/st-auto-plot-director",
     "auto_update": true
 }

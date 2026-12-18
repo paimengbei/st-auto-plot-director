@@ -1,6 +1,6 @@
 export const MODULE_NAME = 'st_auto_plot_director';
-export const PLUGIN_VERSION = '0.5.0';
-export const SETTINGS_SCHEMA_VERSION = 5;
+export const PLUGIN_VERSION = '0.6.0';
+export const SETTINGS_SCHEMA_VERSION = 6;
 export const STORAGE_TASK_KEY = 'apd_active_task_v1';
 export const STORAGE_PILL_POS_KEY = 'apd_pill_pos_v1';
 
@@ -136,6 +136,20 @@ export function createDefaultSettings() {
         apiTemperature: 0.75,
         apiMaxTokens: 6000,
         apiTimeoutSec: 60,
+
+        // ============================================================
+        // v0.6.0 Built-in Tool-Call Shield & Anti-Truncation (破甲与反截断通道)
+        // Mirrors "创世回廊 · 抗截断 v8" for direct Sub-API calls
+        // ============================================================
+        toolTransportEnabled: true,          // 开启工具调用破甲与反截断通道（副 API 专用）
+        toolTransportPipeline: 'auto',       // 'auto' | 'simple' | 'corridor'
+        toolChoiceStrategy: 'named',         // 'named' | 'required' | 'auto'
+        thinkingSuppressMode: 'auto',        // 'auto' | 'none' | 'low' | 'off'
+        attachThoughtSignature: true,        // 为 Gemini/反代虚拟工具历史附加 skip_thought_signature_validator
+        textPaddingPromptEnabled: false,     // 头部中性文本库稀释填充（可选）
+        textPaddingPromptChars: 3000,        // 头部填充截取字数（默认 3000，兼顾成本与效果）
+        textPaddingUserEnabled: true,        // 替换导入预设中的 {{LATEST_USER_INPUT}} / {{占位2}} 标记
+        customPaddingPromptText: '',         // 自定义头部填充文本（留空使用内置超现实文本库）
 
         // Context & Lore Radar (上下文 / 世界书 / 摘要 / MVU 抓取)
         recentFloors: 6,

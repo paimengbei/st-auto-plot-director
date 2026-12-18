@@ -13,6 +13,7 @@ import {
     scanTextForErrorOrRefusal,
 } from './safetyFilter.js';
 import { collectRichChatContext } from './contextExtractor.js';
+import { applyTransportShield, extractTextFromApiResponse } from './transportShield.js';
 
 export function normalizeOpenAiUrl(baseUrl, endpoint = 'chat/completions') {
     let url = String(baseUrl || '').trim().replace(/\/+$/, '');
@@ -362,7 +363,7 @@ export async function buildDirectorPayload(settings, task) {
     };
 }
 
-async function callConfiguredLLM(settings, { messages, combinedSystemPrompt, userPrompt, part1Params = {} }) {
+async function callConfiguredLLM(settings, { messages, combinedSystemPrompt, userPrompt, part1Params = {}, taskKind = 'director_reply' }) {
     let rawText = '';
     let finishReason = '';
 
@@ -401,27 +402,59 @@ async function callConfiguredLLM(settings, { messages, combinedSystemPrompt, use
 
         const presetParams = (settings.useStylePresetParams && part1Params) ? part1Params : {};
         const maxTokensVal = Math.max(64, Number(settings.apiMaxTokens) || 6000);
-        const body = {
+        const baseBody = {
             model: settings.apiModel.trim(),
             temperature: presetParams.temperature ?? (Number(settings.apiTemperature) || 0.75),
             max_tokens: maxTokensVal,
             messages,
         };
-        if (typeof presetParams.top_p === 'number') body.top_p = presetParams.top_p;
-        if (typeof presetParams.frequency_penalty === 'number') body.frequency_penalty = presetParams.frequency_penalty;
-        if (typeof presetParams.presence_penalty === 'number') body.presence_penalty = presetParams.presence_penalty;
+        if (typeof presetParams.top_p === 'number') baseBody.top_p = presetParams.top_p;
+        if (typeof presetParams.frequency_penalty === 'number') baseBody.frequency_penalty = presetParams.frequency_penalty;
+        if (typeof presetParams.presence_penalty === 'number') baseBody.presence_penalty = presetParams.presence_penalty;
 
         const timeoutMs = Math.max(10, Number(settings.apiTimeoutSec) || 60) * 1000;
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+        const executePost = async (relaxCompat = false) => {
+            const shielded = applyTransportShield(baseBody, settings, { taskKind, relaxCompat });
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), timeoutMs);
+            try {
+                const resp = await fetch(url, {
+                    method: 'POST',
+                    headers,
+                    body: JSON.stringify(shielded.body),
+                    signal: controller.signal,
+                });
+                return { resp, shielded };
+            } finally {
+                clearTimeout(timer);
+            }
+        };
 
         try {
-            const resp = await fetch(url, {
-                method: 'POST',
-                headers,
-                body: JSON.stringify(body),
-                signal: controller.signal,
-            });
+            let { resp, shielded } = await executePost(false);
+
+            // Auto-relax compatibility fallback if proxy rejects strict tool_choice / reasoning_effort / thought_signature with HTTP 400
+            if (resp.status === 400) {
+                const firstErrText = await resp.text().catch(() => '');
+                const isCompat400 = /tool_choice|reasoning_effort|thought_signature|extra_content|signature|additionalProperties|function_calling/i.test(firstErrText);
+                if (isCompat400) {
+                    console.warn('[APD] Proxy returned HTTP 400 on strict shield params, auto-retrying with relaxed compat mode:', firstErrText.slice(0, 180));
+                    ({ resp, shielded } = await executePost(true));
+                } else {
+                    const isPolicy = /PROHIBITED_CONTENT|blockReason|content_filter|SAFETY/i.test(firstErrText);
+                    throw new DirectorBlockError({
+                        category: isPolicy ? 'POLICY_BLOCK' : 'PROXY_ERROR',
+                        title: isPolicy ? '副 API 审核拦截 (HTTP 400)' : '副 API 请求被拒 (HTTP 400)',
+                        message: `HTTP 400: ${firstErrText.slice(0, 220)}`,
+                        suggestion: isPolicy
+                            ? '上游返回审核拦截。建议开启「🔌 API」里的工具调用破甲通道（或切为创世回廊模式/头部稀释填充），或更换副 API 模型。'
+                            : '若中转站不支持工具调用参数，请到「🔌 API」把工具锁定策略改为 auto，或关闭工具调用破甲通道。',
+                        rawPreview: firstErrText,
+                        retryable: !isPolicy,
+                    });
+                }
+            }
 
             if (!resp.ok) {
                 const errText = await resp.text().catch(() => '');
@@ -432,7 +465,7 @@ async function callConfiguredLLM(settings, { messages, combinedSystemPrompt, use
                     title: isPolicy ? `副 API 审核拦截 (HTTP ${resp.status})` : `副 API 请求失败 (HTTP ${resp.status})`,
                     message: `HTTP ${resp.status}: ${errText.slice(0, 220)}`,
                     suggestion: isPolicy
-                        ? '上游接口返回了审核拦截错误，请调整「🎨 预设」、修改大纲或更换模型。'
+                        ? '上游接口返回了审核拦截错误，请尝试开启工具调用破甲通道（创世回廊模式）+ 头部文本填充，或更换模型。'
                         : (isAuth ? '请检查「🔌 API」的地址、API Key 和模型名。' : '可能是网络或节点波动，插件将按设置自动重试。'),
                     rawPreview: errText,
                     retryable: !isPolicy && !isAuth,
@@ -443,9 +476,18 @@ async function callConfiguredLLM(settings, { messages, combinedSystemPrompt, use
             const metaErr = inspectApiResponseMetadata(data);
             if (metaErr) throw metaErr;
 
-            const choice = data?.choices?.[0];
-            finishReason = choice?.finish_reason || choice?.finishReason || '';
-            rawText = choice?.message?.content ?? choice?.text ?? '';
+            const extracted = extractTextFromApiResponse(data, shielded.outputToolName);
+            if (extracted.via === 'unexpected_read_tool') {
+                throw new DirectorBlockError({
+                    category: 'FORMAT_VIOLATION',
+                    title: `模型误调了只读工具 (${extracted.unexpectedReadTool})`,
+                    message: `副 API 重复调用了只读工具 ${extracted.unexpectedReadTool}，未提交最终内容。`,
+                    suggestion: '建议在「🔌 API」将工具锁定策略设为“指定输出工具 (named)”以物理防止误调只读工具。',
+                    retryable: true,
+                });
+            }
+            finishReason = extracted.finishReason || '';
+            rawText = extracted.rawText || '';
         } catch (err) {
             if (err instanceof DirectorBlockError) throw err;
             if (err?.name === 'AbortError') {
@@ -464,8 +506,6 @@ async function callConfiguredLLM(settings, { messages, combinedSystemPrompt, use
                 suggestion: '请检查代理网络或「🔌 API」Base URL 是否可访问。',
                 retryable: true,
             });
-        } finally {
-            clearTimeout(timer);
         }
     }
 
@@ -524,6 +564,7 @@ export async function generateFloorPlan(settings, task) {
         combinedSystemPrompt,
         userPrompt,
         part1Params: part1.params,
+        taskKind: 'floor_plan',
     });
 
     const threat = scanTextForErrorOrRefusal(rawText, settings, { isMainReply: false });
@@ -559,6 +600,7 @@ export function parseAndValidateDirectorOutput(rawText, settings, { finishReason
     if (settings.stripThinkTags) {
         text = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
         text = text.replace(/<thought>[\s\S]*?<\/thought>/gi, '').trim();
+        text = text.replace(/<draft>[\s\S]*?<\/draft>/gi, '').trim();
         if (/^<(think|thought)>/i.test(text) && !/<player_reply>/i.test(text)) {
             throw new DirectorBlockError({
                 category: 'TRUNCATED',
@@ -697,4 +739,26 @@ export async function testSubApiConnection(settings) {
     } finally {
         clearTimeout(timer);
     }
+}
+
+
+/**
+ * Test Sub-API specifically through the active Tool-Call Shield pipeline.
+ */
+export async function testToolTransportConnection(settings) {
+    if (settings.apiMode === 'main') {
+        return '当前为酒馆主连接模式（由酒馆自身的脚本与连接处理），无需测试副 API 工具通道。';
+    }
+    const sampleMessages = [
+        { role: 'system', content: '你是一个连通性测试助手。请严格输出：<player_reply>工具通道测试通过</player_reply>' },
+        { role: 'user', content: '请立即输出测试标记。' },
+    ];
+    const { rawText } = await callConfiguredLLM(settings, {
+        messages: sampleMessages,
+        combinedSystemPrompt: sampleMessages[0].content,
+        userPrompt: sampleMessages[1].content,
+        taskKind: 'director_reply',
+    });
+    const preview = String(rawText || '').trim().slice(0, 80);
+    return `通道测试成功！（模式：${settings.toolTransportEnabled ? (settings.toolTransportPipeline || 'auto') : '普通直连'}）返回：${preview || '(空)'}`;
 }
